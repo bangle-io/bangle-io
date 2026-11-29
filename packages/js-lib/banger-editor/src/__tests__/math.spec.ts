@@ -368,28 +368,31 @@ describe('math interaction', () => {
     ['ArrowUp', 0, 1],
     ['ArrowRight', 3, 8],
     ['ArrowDown', 3, 8],
-  ])('exits display math with %s only at the matching source boundary', (key, offset, expectedPosition) => {
-    const editor = editorTest.createEditor(doc(p(), mathDisplay('abc'), p()));
-    editor.view.dispatch(
-      editor.view.state.tr.setSelection(
-        NodeSelection.create(editor.view.state.doc, 2),
-      ),
-    );
-    const source = mathSource(editor.view, 'math-display');
-    selectMathSource(source, offset);
-    const event = new KeyboardEvent('keydown', {
-      key,
-      bubbles: true,
-      cancelable: true,
-    });
+  ])(
+    'exits display math with %s only at the matching source boundary',
+    (key, offset, expectedPosition) => {
+      const editor = editorTest.createEditor(doc(p(), mathDisplay('abc'), p()));
+      editor.view.dispatch(
+        editor.view.state.tr.setSelection(
+          NodeSelection.create(editor.view.state.doc, 2),
+        ),
+      );
+      const source = mathSource(editor.view, 'math-display');
+      selectMathSource(source, offset);
+      const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+      });
 
-    source.dispatchEvent(event);
+      source.dispatchEvent(event);
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(editor.selectionParentType()).toBe('paragraph');
-    expect(editor.view.state.selection.from).toBe(expectedPosition);
-    editor.expectDoc(doc(p(), mathDisplay('abc'), p()));
-  });
+      expect(event.defaultPrevented).toBe(true);
+      expect(editor.selectionParentType()).toBe('paragraph');
+      expect(editor.view.state.selection.from).toBe(expectedPosition);
+      editor.expectDoc(doc(p(), mathDisplay('abc'), p()));
+    },
+  );
 
   it.each([
     ['ArrowRight', 1, {}],
@@ -397,29 +400,32 @@ describe('math interaction', () => {
     ['ArrowDown', 3, { ctrlKey: true }],
     ['ArrowUp', 0, { altKey: true }],
     ['ArrowRight', 3, { isComposing: true }],
-  ])('leaves display-math %s fallthroughs to the nested editor', (key, offset, modifiers) => {
-    const editor = editorTest.createEditor(
-      doc(p('before'), mathDisplay('abc'), p('after')),
-    );
-    editor.view.dispatch(
-      editor.view.state.tr.setSelection(
-        NodeSelection.create(editor.view.state.doc, 8),
-      ),
-    );
-    const source = mathSource(editor.view, 'math-display');
-    selectMathSource(source, offset);
-    const event = new KeyboardEvent('keydown', {
-      key,
-      bubbles: true,
-      cancelable: true,
-      ...modifiers,
-    });
+  ])(
+    'leaves display-math %s fallthroughs to the nested editor',
+    (key, offset, modifiers) => {
+      const editor = editorTest.createEditor(
+        doc(p('before'), mathDisplay('abc'), p('after')),
+      );
+      editor.view.dispatch(
+        editor.view.state.tr.setSelection(
+          NodeSelection.create(editor.view.state.doc, 8),
+        ),
+      );
+      const source = mathSource(editor.view, 'math-display');
+      selectMathSource(source, offset);
+      const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      });
 
-    source.dispatchEvent(event);
+      source.dispatchEvent(event);
 
-    expect(event.defaultPrevented).toBe(false);
-    expect(editor.view.state.selection).toBeInstanceOf(NodeSelection);
-  });
+      expect(event.defaultPrevented).toBe(false);
+      expect(editor.view.state.selection).toBeInstanceOf(NodeSelection);
+    },
+  );
 
   it('does not run the Firefox focus bridge for Chromium user agents', () => {
     const userAgent = vi
@@ -554,46 +560,49 @@ describe('math interaction', () => {
   it.each([
     ['math-inline', () => doc(p(mathInline('abc'))), 1],
     ['math-display', () => doc(p(), mathDisplay('abc'), p()), 2],
-  ])('keeps primary select-all inside a %s source while modifiers and composition fall through', (selector, createDocument, nodePos) => {
-    const editor = editorTest.createEditor(createDocument());
-    editor.view.dispatch(
-      editor.view.state.tr.setSelection(
-        NodeSelection.create(editor.view.state.doc, nodePos),
-      ),
-    );
-    const source = mathSource(editor.view, selector);
-    source.focus();
-    const selectAll = new KeyboardEvent('keydown', {
-      key: 'a',
-      metaKey: isMac,
-      ctrlKey: !isMac,
-      bubbles: true,
-      cancelable: true,
-    });
-
-    source.dispatchEvent(selectAll);
-
-    expect(selectAll.defaultPrevented).toBe(true);
-    expect(document.getSelection()?.toString()).toBe('abc');
-
-    for (const modifiers of [
-      { altKey: true },
-      { shiftKey: true },
-      { isComposing: true },
-    ]) {
-      const event = new KeyboardEvent('keydown', {
+  ])(
+    'keeps primary select-all inside a %s source while modifiers and composition fall through',
+    (selector, createDocument, nodePos) => {
+      const editor = editorTest.createEditor(createDocument());
+      editor.view.dispatch(
+        editor.view.state.tr.setSelection(
+          NodeSelection.create(editor.view.state.doc, nodePos),
+        ),
+      );
+      const source = mathSource(editor.view, selector);
+      source.focus();
+      const selectAll = new KeyboardEvent('keydown', {
         key: 'a',
         metaKey: isMac,
         ctrlKey: !isMac,
         bubbles: true,
         cancelable: true,
-        ...modifiers,
       });
-      source.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
-    }
-    expect(editor.view.state.selection).toBeInstanceOf(NodeSelection);
-  });
+
+      source.dispatchEvent(selectAll);
+
+      expect(selectAll.defaultPrevented).toBe(true);
+      expect(document.getSelection()?.toString()).toBe('abc');
+
+      for (const modifiers of [
+        { altKey: true },
+        { shiftKey: true },
+        { isComposing: true },
+      ]) {
+        const event = new KeyboardEvent('keydown', {
+          key: 'a',
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          bubbles: true,
+          cancelable: true,
+          ...modifiers,
+        });
+        source.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(editor.view.state.selection).toBeInstanceOf(NodeSelection);
+    },
+  );
 
   it('undoes outer document history while the math source editor is focused', () => {
     const editor = editorTest.createEditor(doc(p(), mathDisplay('abc'), p()));

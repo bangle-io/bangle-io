@@ -81,16 +81,19 @@ describe('UI command handlers', () => {
       ['command::ui:collapse-all-headings-1', 1],
       ['command::ui:collapse-all-headings-2', 2],
       ['command::ui:collapse-all-headings-3', 3],
-    ] as const)('delegates %s to the requested heading level', async (targetId, level) => {
-      const { dispatch, services } = await setupTest({ targetId });
-      const collapseAll = vi
-        .spyOn(services.editorEngine, 'collapseAllHeadings')
-        .mockReturnValue(true);
+    ] as const)(
+      'delegates %s to the requested heading level',
+      async (targetId, level) => {
+        const { dispatch, services } = await setupTest({ targetId });
+        const collapseAll = vi
+          .spyOn(services.editorEngine, 'collapseAllHeadings')
+          .mockReturnValue(true);
 
-      dispatch(targetId, null);
+        dispatch(targetId, null);
 
-      expect(collapseAll).toHaveBeenCalledExactlyOnceWith(level);
-    });
+        expect(collapseAll).toHaveBeenCalledExactlyOnceWith(level);
+      },
+    );
   });
 
   describe('command::ui:reload-app', () => {
