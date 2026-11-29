@@ -5,10 +5,6 @@ on:
     branches: [production]
   workflow_dispatch:
 
-concurrency:
-  group: cloudflare-production
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -19,8 +15,33 @@ env:
   SENTRY_PROJECT: bangle-v2
 
 jobs:
+  verify-production:
+    name: Verify live production release
+    if: github.event_name == 'push' && github.repository == 'kepta/bangle-io-2' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: verify-cloudflare-production
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Wait for the Pages Git deployment
+        run: node scripts/verify-production-deployment.js "$GITHUB_SHA"
+
   deploy-production:
     name: Deploy production
+    if: github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: cloudflare-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
