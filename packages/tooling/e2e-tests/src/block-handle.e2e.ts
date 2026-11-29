@@ -1,10 +1,9 @@
 import { expect, test } from '@playwright/test';
 import {
-  createBrowserWorkspaceAndNote,
   getEditorLocator,
   readStoredMarkdown,
+  seedBrowserWorkspaceAndNote,
   waitForEditorFocus,
-  writeStoredMarkdown,
 } from './common';
 
 const EMPTY_DOC_HINT = "Write something, or press '/' for commands…";
@@ -13,7 +12,7 @@ const EMPTY_BLOCK_HINT = "Press '/' for commands";
 test('editor guides the user to the slash menu with placeholders', async ({
   page,
 }) => {
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName: 'placeholder-hints',
     noteName: 'Home',
   });
@@ -40,7 +39,7 @@ test('plus button inserts a block below and opens the slash menu', async ({
   page,
 }) => {
   const workspaceName = 'block-handle-add-below';
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName,
     noteName: 'Home',
   });
@@ -79,7 +78,7 @@ test('alt-clicking the plus button inserts the block above', async ({
   page,
 }) => {
   const workspaceName = 'block-handle-add-above';
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName,
     noteName: 'Home',
   });
@@ -107,7 +106,7 @@ test('escaping the plus-button menu leaves no stray slash behind', async ({
   page,
 }) => {
   const workspaceName = 'block-handle-escape';
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName,
     noteName: 'Home',
   });
@@ -148,7 +147,7 @@ test('navigating away while the plus menu is open persists no slash', async ({
   page,
 }) => {
   const workspaceName = 'block-handle-navigate';
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName,
     noteName: 'Home',
   });
@@ -185,17 +184,11 @@ test('plus button on a table inserts around it without splitting the table', asy
   page,
 }) => {
   const workspaceName = 'block-handle-table';
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName,
     noteName: 'Home',
+    initialMarkdown: '| a | b |\n| --- | --- |\n| 1 | 2 |',
   });
-  await writeStoredMarkdown(
-    page,
-    workspaceName,
-    'Home',
-    '| a | b |\n| --- | --- |\n| 1 | 2 |',
-  );
-  await page.reload({ waitUntil: 'networkidle' });
 
   const editor = getEditorLocator(page, {});
   await expect(editor.locator('table')).toBeVisible();
@@ -234,7 +227,7 @@ test('block handle stacks vertically when the gutter is narrow', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 600, height: 800 });
-  await createBrowserWorkspaceAndNote(page, {
+  await seedBrowserWorkspaceAndNote(page, {
     workspaceName: 'block-handle-vertical',
     noteName: 'Home',
   });
