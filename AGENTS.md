@@ -3,18 +3,17 @@
 ## Task Completion Requirements
 
 - Run commands from the repository root.
-- Before considering a code change complete, `pnpm lint:ci` and
-  `pnpm test:ci` must pass. `lint:ci` includes workspace validation,
-  TypeScript (`tsgo`) project-reference checks, and Biome.
+- For a code PR, run `pnpm lint:ci` and the Vitest specs that exercise the
+  change locally. Pass spec paths to `pnpm exec vitest run --configLoader runner`,
+  or use `--changed origin/main` against a freshly fetched PR base when
+  targeting `main`. If the affected tests are unclear, run `pnpm test:ci`.
 - Run `pnpm build` when changing browser bootstrapping, build configuration,
   dependencies, environment variables, themes, or production-only behavior.
-- Run the relevant Playwright suite only for the final PR update, before a
-  release, or when the user explicitly asks. For user-visible UI, routing,
-  editor behavior, browser storage, persistence, or cross-tab changes, add or
-  update the relevant Playwright coverage but defer executing it during normal
-  iteration. Use `pnpm e2e:ci` for the full E2E and component suite, or a
-  narrower filtered command while iterating when execution is explicitly
-  requested.
+- For changes to UI, routing, editor behavior, storage, persistence, or
+  cross-tab behavior, add or update Playwright coverage and run the affected
+  specs locally before the final PR update. GitHub runs the full Vitest,
+  browser E2E, and component suites on code PRs. Verify that `PR CI` passes
+  on the final commit before merging to `main`.
 - Every feature intended for release must include a high-quality Playwright E2E
   test that proves its user-visible behavior. Component tests may supplement
   this coverage but do not replace the released workflow test. A manual smoke
@@ -22,8 +21,11 @@
 - Before every release, use `playwright-cli` against the release candidate and
   manually exercise the affected feature plus the local-first persistence smoke
   path. A release is not ready based only on automated test results.
-- Before the final PR update and before any release, `pnpm local-ci-check` must
-  pass. It runs every root script ending in `:ci`, including Playwright.
+- Before the final code PR update, run `pnpm knip:ci` and `pnpm desktop:ci`
+  locally. These checks run outside hosted PR CI. The Electron persistence
+  smoke in `desktop:ci` runs on macOS.
+- Before any release, run `pnpm local-ci-check`. It runs every root script
+  ending in `:ci`, including the full Playwright suite.
 - When working on a non-main branch, end every turn by committing completed
   changes and creating or updating the PR for that branch.
 - Documentation-only changes do not require the code suites. Verify the

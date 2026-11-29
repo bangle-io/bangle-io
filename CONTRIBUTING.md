@@ -29,7 +29,7 @@ pnpm lint:ci          # workspace validation, typecheck, and Biome
 pnpm test:ci          # Vitest unit tests
 pnpm build            # production browser build
 pnpm e2e:ci           # Playwright E2E and component tests
-pnpm local-ci-check   # full local CI gate before PRs/releases
+pnpm local-ci-check   # full local CI gate before releases
 ```
 
 Desktop packaging and release commands:
@@ -135,10 +135,24 @@ the assigned ports with `node scripts/dev-ports.js`.
 - Check `packages/shared/commands/` for the command architecture used throughout the app.
 - Read the architecture notes in `RANT.md` for the big-picture design goals.
 
-**Run all CI checks locally (Recommended)**
+**Check a pull request**
+
+Follow the [task completion requirements](./AGENTS.md#task-completion-requirements)
+for local lint, affected tests, Knip, and desktop checks. For example, these
+commands target the table behavior when run from the repository root:
 
 ```bash
-pn biome check --fix --unsafe && pn local-ci-check
+pnpm exec vitest run --configLoader runner packages/js-lib/banger-editor/src/__tests__/table.spec.ts
+pnpm --filter @bangle.io/e2e-tests run test src/tables.e2e.ts
+```
+
+GitHub runs the full unit and browser suites for code changes. The required
+`PR CI` check reports their results along with lint and the production build.
+
+**Run the full release checks locally**
+
+```bash
+pnpm local-ci-check
 ```
 
 The `local-ci-check` script runs all CI validation scripts defined in package.json (scripts ending with `:ci`):
@@ -149,7 +163,6 @@ The `local-ci-check` script runs all CI validation scripts defined in package.js
 - `e2e:ci` - End-to-end and component tests
 - `desktop:ci` - Electron desktop tests, build, and smoke test
 
-This ensures your changes will pass CI before pushing to the repository.
 Full unit, browser, desktop, and aggregate local CI runs share a repository
 lock, so concurrent runs from linked worktrees queue instead of competing for
 the same machine. The waiting command reports the PID and worktree holding the
