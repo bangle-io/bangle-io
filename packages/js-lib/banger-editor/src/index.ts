@@ -352,8 +352,13 @@ export {
   setColumnAlign,
   setupTable,
 } from './table';
-export type { TableMenuState } from './table-menu';
-export { $tableMenu, setupTableMenu } from './table-menu';
+export type { TableHandle, TableMenuState } from './table-menu';
+export {
+  $tableHandle,
+  $tableMenu,
+  setupTableMenu,
+  TABLE_HANDLE_ATTR,
+} from './table-menu';
 export type { TrailingNodeConfig } from './trailing-node';
 export { setupTrailingNode } from './trailing-node';
 export {

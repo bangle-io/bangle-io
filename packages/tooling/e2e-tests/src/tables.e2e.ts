@@ -562,3 +562,112 @@ test('dragging a table handle moves one complete table without a hollow source',
       ].join('\n'),
     );
 });
+
+test('row and column handles edit the hovered row and column', async ({
+  page,
+}) => {
+  const note = await seedBrowserWorkspaceAndNote(page, {
+    workspaceName: 'table-row-column-handles',
+    noteName: 'Home',
+    initialMarkdown: [
+      'intro',
+      '',
+      '| Item | Count | Note |',
+      '| --- | --- | --- |',
+      '| Bolt | 2 | stocked |',
+      '| Nut | 9 | low |',
+    ].join('\n'),
+  });
+  const editor = getEditorLocator(page, {});
+  const table = editor.getByRole('table');
+  const rowHandle = page.getByRole('button', { name: 'Row options' });
+  const columnHandle = page.getByRole('button', { name: 'Column options' });
+  const menu = page.getByRole('menu');
+
+  await editor.getByText('intro', { exact: true }).hover();
+  await expect(rowHandle).toHaveCount(0);
+  await expect(columnHandle).toHaveCount(0);
+
+  // The insertion follows the hovered cell even with the text cursor outside the table.
+  await table.getByRole('cell', { name: 'Bolt', exact: true }).hover();
+  await rowHandle.click();
+  await expect(
+    table.getByRole('row').nth(1).locator('.selectedCell'),
+  ).toHaveCount(3);
+  await menu.getByRole('menuitem', { name: 'Add row below' }).click();
+  await expect(table.getByRole('row')).toHaveCount(4);
+
+  await table.getByRole('columnheader', { name: 'Item' }).hover();
+  await rowHandle.click();
+  await expect(
+    menu.getByRole('menuitem', { name: 'Add row above' }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  await table.getByRole('cell', { name: 'Nut', exact: true }).hover();
+  await rowHandle.click();
+  await menu.getByRole('menuitem', { name: 'Delete row' }).click();
+  await expect(
+    table.getByRole('cell', { name: 'Nut', exact: true }),
+  ).toHaveCount(0);
+
+  await table.getByRole('cell', { name: '2', exact: true }).hover();
+  await columnHandle.click();
+  await menu.getByRole('menuitemradio', { name: 'Right' }).click();
+  await expect(table.getByRole('columnheader', { name: 'Count' })).toHaveCSS(
+    'text-align',
+    'right',
+  );
+
+  const noteHeader = table.getByRole('columnheader', { name: 'Note' });
+  await noteHeader.hover();
+  await columnHandle.click();
+  await menu.getByRole('menuitem', { name: 'Add column left' }).click();
+  await expect(table.getByRole('columnheader')).toHaveCount(4);
+  await noteHeader.hover();
+  await columnHandle.click();
+  await menu.getByRole('menuitem', { name: 'Delete column' }).click();
+
+  const expected = [
+    'intro',
+    '',
+    '| Item | Count |  |',
+    '| --- | ---: | --- |',
+    '| Bolt | 2 |  |',
+    '|  |  |  |',
+  ].join('\n');
+  await expect.poll(() => readSeededBrowserNote(page, note)).toBe(expected);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForSeededBrowserNote(page, note);
+  await expect(table.getByRole('row')).toHaveCount(3);
+  await expect(table.getByRole('columnheader', { name: 'Count' })).toHaveCSS(
+    'text-align',
+    'right',
+  );
+  expect(await readSeededBrowserNote(page, note)).toBe(expected);
+});
+
+test('a row menu closes if a browser edit removes its target', async ({
+  page,
+}) => {
+  const note = await seedBrowserWorkspaceAndNote(page, {
+    workspaceName: 'table-stale-row',
+    noteName: 'Home',
+    initialMarkdown: '| Item |\n| --- |\n| Bolt |\n| Nut |',
+  });
+  const table = getEditorLocator(page, {}).getByRole('table');
+  const target = table.getByRole('row', { name: 'Bolt', exact: true });
+  await target.getByRole('cell').hover();
+  await page.getByRole('button', { name: 'Row options' }).click();
+  const remove = page.getByRole('menuitem', { name: 'Delete row' });
+  await expect(remove).toBeVisible();
+
+  // A DOM edit can arrive while the menu owns focus. The following row now
+  // occupies the same index and must never inherit the open Delete action.
+  await target.evaluate((row) => row.remove());
+  await expect(remove).toHaveCount(0);
+  await expect(table.getByRole('cell')).toHaveText(['Nut']);
+  await expect
+    .poll(() => readSeededBrowserNote(page, note))
+    .toBe('| Item |\n| --- |\n| Nut |');
+});

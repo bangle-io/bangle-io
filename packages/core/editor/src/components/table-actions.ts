@@ -31,6 +31,7 @@ export type TableAction = {
   icon: LucideIcon;
   /** Menu placement: structural inserts vs. removals. */
   section: 'insert' | 'delete';
+  scope: 'row' | 'column' | 'table';
   destructive?: boolean;
   command: (ext: EditorExtensions) => PMCommand;
 };
@@ -38,6 +39,7 @@ export type TableAction = {
 export const TABLE_ACTIONS: TableAction[] = [
   {
     id: 'add-row-above',
+    scope: 'row',
     keywords: 'row up insert',
     title: () => t.app.editor.tableMenu.addRowAbove,
     icon: ArrowUp,
@@ -46,6 +48,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'add-row-below',
+    scope: 'row',
     keywords: 'row down insert',
     title: () => t.app.editor.tableMenu.addRowBelow,
     icon: ArrowDown,
@@ -54,6 +57,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'add-column-left',
+    scope: 'column',
     keywords: 'column insert',
     title: () => t.app.editor.tableMenu.addColumnLeft,
     icon: ArrowLeft,
@@ -62,6 +66,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'add-column-right',
+    scope: 'column',
     keywords: 'column insert',
     title: () => t.app.editor.tableMenu.addColumnRight,
     icon: ArrowRight,
@@ -70,6 +75,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'delete-row',
+    scope: 'row',
     keywords: 'row remove',
     title: () => t.app.editor.tableMenu.deleteRow,
     icon: Trash2,
@@ -78,6 +84,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'delete-column',
+    scope: 'column',
     keywords: 'column remove',
     title: () => t.app.editor.tableMenu.deleteColumn,
     icon: Trash2,
@@ -86,6 +93,7 @@ export const TABLE_ACTIONS: TableAction[] = [
   },
   {
     id: 'delete-table',
+    scope: 'table',
     keywords: 'table remove',
     title: () => t.app.editor.tableMenu.deleteTable,
     icon: Trash2,

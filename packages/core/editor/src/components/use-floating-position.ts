@@ -17,6 +17,10 @@ export type UseFloatingPositionProps = {
   boundarySelector?: string;
   placement?: Placement;
   inline?: boolean;
+  /** Distance from the anchor; negative values overlap the anchor's edge. */
+  mainAxisOffset?: number;
+  /** Whether to flip to the opposite side when there is no room. */
+  allowFlip?: boolean;
   onPositioned?: () => void;
 };
 
@@ -36,6 +40,8 @@ export function useFloatingPosition({
   boundarySelector,
   placement = 'bottom-start',
   inline = false,
+  mainAxisOffset = 8,
+  allowFlip = true,
   onPositioned,
 }: UseFloatingPositionProps) {
   const floatingRef = useRef<HTMLDivElement | null>(null);
@@ -65,9 +71,9 @@ export function useFloatingPosition({
         middleware: [
           ...(inline ? [inlineMiddleware()] : []),
           offset({
-            mainAxis: 8,
+            mainAxis: mainAxisOffset,
           }),
-          flip(),
+          ...(allowFlip ? [flip()] : []),
           shift(boundary ? { boundary } : undefined),
         ],
       });
@@ -91,6 +97,8 @@ export function useFloatingPosition({
     boundarySelector,
     placement,
     inline,
+    mainAxisOffset,
+    allowFlip,
     onPositioned,
   ]);
 
