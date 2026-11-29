@@ -8,6 +8,7 @@ import {
   getEditorLocator,
   getEditorText,
   readStoredMarkdown,
+  seedBrowserWorkspaceAndNote,
   writeStoredFile,
   writeStoredMarkdown,
 } from './common';
@@ -439,15 +440,12 @@ test('collapse-all supports a prototype-key workspace name', async ({
   page,
 }) => {
   const workspaceName = 'constructor';
-  await createBrowserWorkspace(page, { workspaceName });
-  await writeStoredMarkdown(page, workspaceName, 'active/current', 'Current');
+  await seedBrowserWorkspaceAndNote(page, {
+    workspaceName,
+    noteName: 'active/current',
+    initialMarkdown: 'Current',
+  });
   await writeStoredMarkdown(page, workspaceName, 'other/note', 'Other');
-
-  await page.goto(
-    `/ws#route=editor&wsPath=${encodeURIComponent(
-      `${workspaceName}:active/current.md`,
-    )}`,
-  );
   await page.reload();
 
   const explorer = page.getByTestId('bangle-file-explorer');
