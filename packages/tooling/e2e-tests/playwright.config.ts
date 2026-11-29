@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { playwrightReporters } from './scripts/playwright-reporters';
 
 const MIN_DEV_PORT = 3000;
 const MAX_PORT = 65_535;
@@ -46,14 +47,13 @@ export default defineConfig({
   /* Keep CI parallelism within the four CPUs available on hosted runners. */
   workers: process.env.CI ? 2 : undefined,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  reporter: [['html', { outputFolder: './playwright-report/e2e' }]],
+  reporter: playwrightReporters('e2e'),
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     /* Base URL to use in actions like `await page.goto('/')`. */
     baseURL: BASE_URL,
 
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-    trace: 'on-first-retry',
+    trace: process.env.GITHUB_ACTIONS ? 'retain-on-failure' : 'on-first-retry',
   },
 
   /* Configure projects for major browsers */

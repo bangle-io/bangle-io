@@ -1,6 +1,7 @@
 import getEnvVars from '@bangle.io/env-vars';
 import { defineConfig, devices } from '@playwright/experimental-ct-react';
 import tailwindcss from '@tailwindcss/vite';
+import { playwrightReporters } from './scripts/playwright-reporters';
 
 const MIN_DEV_PORT = 3000;
 const MAX_PORT = 65_535;
@@ -43,11 +44,10 @@ export default defineConfig({
   /* Opt out of parallel tests on CI. */
   workers: process.env.CI ? 1 : undefined,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  reporter: [['html', { outputFolder: './playwright-report/component' }]],
+  reporter: playwrightReporters('component'),
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-    trace: 'on-first-retry',
+    trace: process.env.GITHUB_ACTIONS ? 'retain-on-failure' : 'on-first-retry',
 
     /* Port to use for Playwright component endpoint. */
     ctPort: readPortEnv('BANGLE_E2E_CT_PORT', 3100),
