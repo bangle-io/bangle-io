@@ -7,10 +7,10 @@ import {
 import { EDITOR_SAVE_DRAIN_TIMEOUT_MS } from '@bangle.io/constants';
 import { waitForSaveQueueToDrain } from '@bangle.io/service-core';
 import { toast } from '@bangle.io/ui-components';
-import { WsDirPath, WsPath } from '@bangle.io/ws-path';
+import { getNextUntitledNoteName, WsDirPath, WsPath } from '@bangle.io/ws-path';
 import { c, getCtx } from './helper';
 
-import { validateInputPath } from './utils';
+import { assertDirectoryMutationSupported, validateInputPath } from './utils';
 
 function assertDirectoryWsPath(wsPath: string, errorPath = wsPath): WsDirPath {
   const dirPath = WsPath.fromString(wsPath).asDir();
@@ -372,17 +372,9 @@ export const wsCommandHandlers = [
     const { store, dispatch } = getCtx(key);
     const wsPaths = store.get(workspaceState.$noteWsPaths) || [];
 
-    const untitledNotes = wsPaths
-      .map((path) => path.fileNameWithoutExtension)
-      .filter((name) => name.startsWith('untitled-'))
-      .map((name) => {
-        const num = Number.parseInt(name.replace('untitled-', ''), 10);
-        return Number.isNaN(num) ? 0 : num;
-      });
-
-    const nextNum =
-      untitledNotes.length > 0 ? Math.max(...untitledNotes) + 1 : 1;
-    const newNoteName = `untitled-${nextNum}`;
+    const newNoteName = getNextUntitledNoteName(
+      wsPaths.map((path) => path.fileNameWithoutExtension),
+    );
 
     dispatch('command::ws:new-note-from-input', {
       inputPath: pathPrefix
@@ -420,6 +412,11 @@ export const wsCommandHandlers = [
       const { store } = getCtx(key);
       const oldDir = assertDirectoryWsPath(oldDirWsPath);
       const newDir = assertDirectoryWsPath(newDirWsPath);
+      await assertDirectoryMutationSupported(
+        fileSystem,
+        oldDir.wsPath,
+        'rename-directory',
+      );
 
       if (oldDir.wsName !== newDir.wsName) {
         throwAppError(
@@ -520,6 +517,11 @@ export const wsCommandHandlers = [
     async ({ fileSystem, workspaceState }, { dirWsPath }, key) => {
       const { store } = getCtx(key);
       const dirPath = assertDirectoryWsPath(dirWsPath);
+      await assertDirectoryMutationSupported(
+        fileSystem,
+        dirPath.wsPath,
+        'delete-directory',
+      );
       const descendants = store
         .get(workspaceState.$wsPaths)
         .filter((path) =>

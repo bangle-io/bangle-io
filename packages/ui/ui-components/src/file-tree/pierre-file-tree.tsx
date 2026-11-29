@@ -50,7 +50,8 @@ const TREE_UNSAFE_CSS = `
     font-weight: 600;
   }
 
-  button[data-type='item'][data-item-type='file'] > [data-item-section='icon'] {
+  /* No tag: Pierre renders the inline-rename row as a div, not a button. */
+  [data-type='item'][data-item-type='file'] > [data-item-section='icon'] {
     display: none;
   }
 
@@ -75,14 +76,17 @@ function clamp(value: number, min: number, max: number): number {
 
 function getContextMenuStyle(
   context: ContextMenuOpenContext,
-  actionCount: number,
+  actions: readonly FileTreeEntryAction[],
 ): React.CSSProperties {
   if (typeof window === 'undefined') {
     return {};
   }
 
   const { anchorRect } = context;
-  const estimatedMenuHeight = 42 + actionCount * 30;
+  // Disabled explanations wrap, so reserve more room than an action row.
+  const estimatedMenuHeight =
+    42 +
+    actions.reduce((height, action) => height + (action.disabled ? 60 : 30), 0);
   const maxLeft = Math.max(
     CONTEXT_MENU_VIEWPORT_MARGIN,
     window.innerWidth - CONTEXT_MENU_WIDTH - CONTEXT_MENU_VIEWPORT_MARGIN,
@@ -248,11 +252,15 @@ export interface PierreFileTreeProps {
   className?: string;
   expandedPaths?: readonly string[];
   filePaths: readonly string[];
+  directoryPaths?: readonly string[];
   onDirectoryExpansionChange: (path: string, expanded: boolean) => void;
   onRevealPaths: (paths: readonly string[]) => void;
   onCollapseAll: (keepExpandedPaths: readonly string[]) => void;
   onCreateDirectory: (pathPrefix: string | undefined) => void;
-  onCreateNote: (pathPrefix: string | undefined) => void;
+  /** Creates a note at the relative path typed into the inline new-note row. */
+  onCreateNote: (path: string) => void;
+  /** Name prefilled in the inline new-note row, e.g. `untitled-3.md`. */
+  newNoteFileName: string;
   onMoveFile: (
     sourceRelativePath: string,
     destinationDirectory: string | undefined,
@@ -272,11 +280,13 @@ export function PierreFileTree({
   className,
   expandedPaths = EMPTY_PATHS,
   filePaths,
+  directoryPaths: explicitDirectoryPaths = EMPTY_PATHS,
   onDirectoryExpansionChange,
   onRevealPaths,
   onCollapseAll,
   onCreateDirectory,
   onCreateNote,
+  newNoteFileName,
   onMoveFile,
   onOpenFile,
   showNoteFilesOnly,
@@ -285,11 +295,17 @@ export function PierreFileTree({
 }: PierreFileTreeProps) {
   const rawTreePaths = useMemo(
     () =>
-      [...new Set(filePaths.map((path) => normalizeInputPath(path)))].sort(
-        (left, right) =>
-          left.localeCompare(right, undefined, { sensitivity: 'base' }),
+      [
+        ...new Set([
+          ...filePaths.map((path) => normalizeInputPath(path)),
+          ...explicitDirectoryPaths.map(
+            (path) => `${normalizeInputPath(path)}/`,
+          ),
+        ]),
+      ].sort((left, right) =>
+        left.localeCompare(right, undefined, { sensitivity: 'base' }),
       ),
-    [filePaths],
+    [filePaths, explicitDirectoryPaths],
   );
   const treePathSignature = rawTreePaths.join('\0');
   const stableTreePathsRef = useRef<{
@@ -305,7 +321,10 @@ export function PierreFileTree({
   }
 
   const treePaths = stableTreePathsRef.current?.paths ?? rawTreePaths;
-  const filePathSet = useMemo(() => new Set(treePaths), [treePaths]);
+  const filePathSet = useMemo(
+    () => new Set(filePaths.map(normalizeInputPath)),
+    [filePaths],
+  );
   const activeTreePaths = useMemo(
     () => activePaths.map((path) => normalizeInputPath(path)),
     [activePaths],
@@ -335,6 +354,12 @@ export function PierreFileTree({
   const dragSourcePathRef = useRef<string | null>(null);
   const onOpenFileRef = useRef(onOpenFile);
   const onMoveFileRef = useRef(onMoveFile);
+  const onCreateNoteRef = useRef(onCreateNote);
+  // The not-yet-created row whose name the user is typing, VS Code style.
+  const pendingNewNoteRef = useRef<{
+    pathPrefix: string | undefined;
+    placeholderPath: string;
+  } | null>(null);
   const pendingUserOpenPathRef = useRef<string | null>(null);
   const selectedPathRef = useRef<string | null>(null);
   const activeSelectedPathRef = useRef<string | null>(null);
@@ -345,6 +370,7 @@ export function PierreFileTree({
   filePathSetRef.current = filePathSet;
   onOpenFileRef.current = onOpenFile;
   onMoveFileRef.current = onMoveFile;
+  onCreateNoteRef.current = onCreateNote;
   treePathsRef.current = treePaths;
   // The file the active route points at. Kept current on every render so
   // `onSelectionChange` can tell a genuine user open from a route-driven
@@ -524,6 +550,12 @@ export function PierreFileTree({
       onOpenFileRef.current(normalizedPath);
     },
     paths: treePaths,
+    // Inline rename only names a new note; existing files use the rename
+    // dialog.
+    renaming: {
+      canRename: ({ path }) =>
+        path === pendingNewNoteRef.current?.placeholderPath,
+    },
     search: false,
     unsafeCSS: TREE_UNSAFE_CSS,
   });
@@ -539,6 +571,66 @@ export function PierreFileTree({
     onRevealPaths,
     onCollapseAll,
   });
+
+  const startNewNote = (pathPrefix: string | undefined): void => {
+    const placeholderPath = pathPrefix
+      ? `${pathPrefix}/${newNoteFileName}`
+      : newNoteFileName;
+    pendingNewNoteRef.current = { pathPrefix, placeholderPath };
+    model.add(placeholderPath);
+    model.startRenaming(placeholderPath, { removeIfCanceled: true });
+  };
+
+  // Pierre only reports changed names, so commit the typed name ourselves on
+  // Enter or blur; an untouched default name must create the note too.
+  useEffect(() => {
+    const root = rootElementRef.current;
+    if (!root) {
+      return;
+    }
+
+    const commitNewNote = (event: Event): void => {
+      const input = event.composedPath()[0];
+      const pending = pendingNewNoteRef.current;
+      if (!pending || !(input instanceof HTMLInputElement)) {
+        return;
+      }
+
+      pendingNewNoteRef.current = null;
+      const name = input.value.trim();
+      // Drop the placeholder row; the real file appears once it is created.
+      resetModelPathsPreservingExpansion(model, treePathsRef.current);
+      if (name) {
+        onCreateNoteRef.current(
+          pending.pathPrefix ? `${pending.pathPrefix}/${name}` : name,
+        );
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (!pendingNewNoteRef.current || event.isComposing) {
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        // Let Pierre remove the placeholder row.
+        pendingNewNoteRef.current = null;
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        commitNewNote(event);
+      }
+    };
+
+    const abortController = new AbortController();
+    const { signal } = abortController;
+    root.addEventListener('keydown', handleKeyDown, { capture: true, signal });
+    // Read the input before Pierre's blur handler replaces the rename row.
+    root.addEventListener('blur', commitNewNote, { capture: true, signal });
+    return () => {
+      abortController.abort();
+    };
+  }, [model]);
 
   useEffect(() => {
     const nextSelectedPath = activeTreePath ?? null;
@@ -683,7 +775,7 @@ export function PierreFileTree({
             aria-label={t.app.components.appSidebar.newFileActionTitle}
             title={t.app.components.appSidebar.newFileActionTitle}
             disabled={!canCreateFiles}
-            onClick={() => onCreateNote(undefined)}
+            onClick={() => startNewNote(undefined)}
           >
             <FilePlus2 className="size-3.5" />
           </button>
@@ -742,7 +834,7 @@ export function PierreFileTree({
               <div
                 className="z-50 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
                 data-file-tree-context-menu-root="true"
-                style={getContextMenuStyle(context, actions.length)}
+                style={getContextMenuStyle(context, actions)}
               >
                 <div className="border-border/60 border-b px-2 py-1.5 font-medium text-muted-foreground text-xs">
                   <span className="block truncate">{basename(entry.path)}</span>
@@ -753,7 +845,7 @@ export function PierreFileTree({
                       key={id}
                       type="button"
                       className={cn(
-                        'mt-0.5 flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50',
+                        'mt-0.5 flex min-h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50',
                         variant === 'destructive' && 'text-destructive',
                       )}
                       disabled={disabled}
@@ -762,11 +854,18 @@ export function PierreFileTree({
                         onClick({
                           entry,
                           selectedEntries: menuSelectedEntries,
+                          startNewNote,
                         });
                       }}
                     >
                       {Icon && <Icon className="size-4" />}
-                      <span className="truncate">{label}</span>
+                      <span
+                        className={
+                          disabled ? 'whitespace-normal py-1' : 'truncate'
+                        }
+                      >
+                        {label}
+                      </span>
                     </button>
                   ),
                 )}

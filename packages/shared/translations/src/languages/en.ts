@@ -20,6 +20,7 @@ export const t = {
       newWorkspace: 'New Workspace',
       unknown: 'Unknown',
       home: 'Home',
+      workspaceHome: 'Workspace home',
       dismiss: 'Dismiss',
       report: 'Report',
       somethingWentWrong: 'Something went wrong',
@@ -224,6 +225,9 @@ export const t = {
         appSection: 'App',
         versionTitle: 'Version',
         versionDescription: 'The version and build identity of this app.',
+        usageTitle: 'Share basic usage',
+        usageDescription:
+          'Helps us understand active and returning users through daily reading and editing activity. Note contents and filenames stay on your device.',
         installPwaTitle: 'Install Bangle.io',
         installPwaDescription:
           'Add Bangle.io to this device and open it in its own app window.',
@@ -538,6 +542,8 @@ export const t = {
       },
       file: {
         invalidNotePath: 'Invalid note path provided',
+        nativeFolderMutationUnavailable:
+          'Rename or delete folders in your file manager.',
         invalidNoteName: 'Invalid note name provided',
         cannotMoveDuringRename:
           'Cannot move file during rename operation. Use move command.',

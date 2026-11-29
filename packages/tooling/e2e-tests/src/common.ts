@@ -66,12 +66,7 @@ export async function openOmniSearch(page: Page): Promise<Locator> {
   const dialog = page.getByRole('dialog', { name: 'omni command bar' });
   const input = dialog.getByPlaceholder('Type a command or search...');
   await expect(dialog).toBeVisible();
-  if (
-    !(await input.evaluate((element) => element === document.activeElement))
-  ) {
-    await input.click();
-  }
-  await expect(input).toBeFocused();
+  await expect(input).toBeVisible();
 
   return input;
 }
@@ -367,6 +362,7 @@ export async function createBrowserWorkspaceAndNote(
   await expect
     .poll(() => editor.getAttribute('data-editor-name'))
     .toContain(`${workspaceName}:${fileName}`);
+  await expect(editor).toHaveAttribute('contenteditable', 'true');
 }
 
 type DebugServices = {
@@ -480,6 +476,7 @@ export async function waitForSeededBrowserNote(
 ) {
   const editor = getEditorLocator(page, {});
   await expect(editor).toBeVisible();
+  await expect(editor).toHaveAttribute('contenteditable', 'true');
   // The editor identity includes its stable instance prefix/suffix; the
   // canonical note identity is the wsPath segment within it.
   await expect

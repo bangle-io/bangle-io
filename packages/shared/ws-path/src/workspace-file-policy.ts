@@ -44,6 +44,19 @@ export function isVisibleWorkspaceDirectoryName(name: string): boolean {
   return !isIgnoredWorkspacePathSegment(name);
 }
 
+/** Visible tree entries include real directories without requiring a file. */
+export function isVisibleWorkspaceEntryPath(wsPath: string | WsPath): boolean {
+  const path = WsPath.safeParse(wsPath).data;
+  const directory = path?.asDir();
+  return directory
+    ? Boolean(directory.path) &&
+        directory.path
+          .split('/')
+          .filter(Boolean)
+          .every(isVisibleWorkspaceDirectoryName)
+    : Boolean(path && isVisibleWorkspaceFilePath(path.wsPath));
+}
+
 export function isVisibleWorkspaceFilePath(
   wsPath: string | WsFilePath,
 ): wsPath is WsFilePath {
@@ -81,4 +94,24 @@ export function isVisibleWorkspaceFilePath(
   }
 
   return true;
+}
+
+const UNTITLED_NOTE_PREFIX = 'untitled-';
+
+/**
+ * The default name (without extension) for a new note: `untitled-N`, one past
+ * the highest `untitled-N` among `noteNames`.
+ */
+export function getNextUntitledNoteName(noteNames: Iterable<string>): string {
+  let highest = 0;
+  for (const name of noteNames) {
+    if (!name.startsWith(UNTITLED_NOTE_PREFIX)) {
+      continue;
+    }
+    const num = Number.parseInt(name.slice(UNTITLED_NOTE_PREFIX.length), 10);
+    if (!Number.isNaN(num)) {
+      highest = Math.max(highest, num);
+    }
+  }
+  return `${UNTITLED_NOTE_PREFIX}${highest + 1}`;
 }

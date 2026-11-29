@@ -224,7 +224,16 @@ test('creates and modifier-opens a relative Markdown fragment link', async ({
 
   await test.step('modifier-open the target note and navigate to its fragment', async () => {
     const link = editor.getByRole('link', { name: 'target' });
+    const sourceUrl = page.url();
+    await link.click();
+    await expect(page).toHaveURL(sourceUrl);
+    const urlInput = page.getByRole('textbox', { name: 'Link URL' });
+    await expect(urlInput).toHaveValue('target.md#target-heading');
+    await urlInput.press('Escape');
+
     await page.keyboard.down(ctrlKey);
+    await link.hover();
+    await expect(link).toHaveCSS('cursor', 'pointer');
     await link.click();
     await page.keyboard.up(ctrlKey);
 

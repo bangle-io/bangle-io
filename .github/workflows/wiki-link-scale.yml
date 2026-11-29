@@ -19,7 +19,7 @@ jobs:
   wiki-link-scale:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: mcr.microsoft.com/playwright:v1.60.0-noble
+    container: mcr.microsoft.com/playwright:v1.62.1-noble
     steps:
       - uses: actions/checkout@v6
       - name: Install pnpm
@@ -33,8 +33,6 @@ jobs:
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install
-      - name: Install Playwright Browsers
-        run: pnpm -w run e2e-install
       - name: Run wiki-link scale test
         run: pnpm --filter '@bangle.io/e2e-tests' run test:wiki-scale
       - name: Upload Playwright artifacts

@@ -120,41 +120,66 @@ jobs:
       - name: Test
         run: pnpm run test:ci
 
-  e2e-shard-1:
+  e2e:
+    permissions:
+      contents: read
     needs: classify-changes
     if: needs.classify-changes.outputs.docs_only != 'true'
-    uses: ./.github/workflows/e2e-shard.yml
-    with:
-      shard: 1
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: E2E shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: mcr.microsoft.com/playwright:v1.62.1-noble
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pnpm
+        run: |
+          corepack enable
+          corepack prepare --activate
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: pnpm install
+      - name: Run browser E2E shard
+        id: browser-tests
+        env:
+          BANGLE_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm --filter "@bangle.io/e2e-tests" run ci
+      - name: Run component tests
+        if: ${{ matrix.shard == 1 && !cancelled() && steps.browser-tests.outcome != 'skipped' }}
+        run: pnpm run e2e-ct-test
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-shard-${{ matrix.shard }}
+          path: |
+            packages/tooling/e2e-tests/playwright-report/
+            packages/tooling/e2e-tests/test-results/
+          retention-days: 30
 
-  e2e-shard-2:
-    needs: classify-changes
-    if: needs.classify-changes.outputs.docs_only != 'true'
-    uses: ./.github/workflows/e2e-shard.yml
-    with:
-      shard: 2
-
-  e2e-tests:
-    name: e2e-tests
-    needs: [classify-changes, e2e-shard-1, e2e-shard-2]
-    if: >-
-      always() &&
-      needs.classify-changes.outputs.docs_only != 'true'
-    continue-on-error: true
+  pr-ci:
+    name: PR CI
+    needs: [classify-changes, lint, test, e2e]
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Verify E2E shards
+      - name: Verify required jobs
         env:
-          SHARD_1_JOB_RESULT: ${{ needs.e2e-shard-1.result }}
-          SHARD_1_TEST_OUTCOME: ${{ needs.e2e-shard-1.outputs.outcome }}
-          SHARD_2_JOB_RESULT: ${{ needs.e2e-shard-2.result }}
-          SHARD_2_TEST_OUTCOME: ${{ needs.e2e-shard-2.outputs.outcome }}
+          CLASSIFICATION: ${{ needs.classify-changes.result }}
+          DOCS_ONLY: ${{ needs.classify-changes.outputs.docs_only }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          E2E: ${{ needs.e2e.result }}
         run: |
-          if [ "$SHARD_1_JOB_RESULT" != "success" ] || [ "$SHARD_1_TEST_OUTCOME" != "success" ]; then
-            echo "E2E shard 1 failed." >&2
-            exit 1
-          fi
-          if [ "$SHARD_2_JOB_RESULT" != "success" ] || [ "$SHARD_2_TEST_OUTCOME" != "success" ]; then
-            echo "E2E shard 2 failed." >&2
-            exit 1
-          fi
+          echo "Classification=$CLASSIFICATION docs_only=$DOCS_ONLY lint=$LINT test=$TEST e2e=$E2E"
+          case "$CLASSIFICATION/$DOCS_ONLY" in
+            success/true) expected=skipped ;;
+            success/false) expected=success ;;
+            *) exit 1 ;;
+          esac
+          [ "$LINT" = "$expected" ] && [ "$TEST" = "$expected" ] && [ "$E2E" = "$expected" ]

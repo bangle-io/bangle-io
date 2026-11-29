@@ -65,6 +65,7 @@ export type AppSidebarProps = {
   onManageWorkspacesClick: () => void;
   workspaces: Workspace[];
   filePaths: string[];
+  directoryPaths?: readonly string[];
   navItems: NavItem[];
   starredItems?: NavItem[];
   onSearchClick?: () => void;
@@ -74,7 +75,8 @@ export type AppSidebarProps = {
     selectedEntries: readonly FileTreeEntry[],
   ) => readonly FileTreeEntryAction[];
   onCreateDirectory: (pathPrefix: string | undefined) => void;
-  onCreateNote: (pathPrefix: string | undefined) => void;
+  onCreateNote: (path: string) => void;
+  newNoteFileName: string;
   onMoveFile: (
     sourceRelativePath: string,
     destinationDirectory: string | undefined,
@@ -218,6 +220,7 @@ export function AppSidebar({
   onManageWorkspacesClick,
   workspaces,
   filePaths,
+  directoryPaths,
   navItems,
   starredItems = [],
   onSearchClick = () => {},
@@ -225,6 +228,7 @@ export function AppSidebar({
   getActionsForEntry,
   onCreateDirectory,
   onCreateNote,
+  newNoteFileName,
   onMoveFile,
   onOpenFile,
   expandedFileTreePaths,
@@ -298,9 +302,11 @@ export function AppSidebar({
               canCreateFiles={canCreateFiles}
               activePaths={activeFilePaths}
               filePaths={filePaths}
+              directoryPaths={directoryPaths}
               getActionsForEntry={getActionsForEntry}
               onCreateDirectory={onCreateDirectory}
               onCreateNote={onCreateNote}
+              newNoteFileName={newNoteFileName}
               onMoveFile={onMoveFile}
               onOpenFile={onOpenFile}
               expandedPaths={expandedFileTreePaths}

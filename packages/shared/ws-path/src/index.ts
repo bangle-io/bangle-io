@@ -31,8 +31,10 @@ export {
 } from './markdown-link-target';
 export type { EncodedRoute, RouteStrategy } from './route-strategy';
 export {
+  getNextUntitledNoteName,
   isIgnoredWorkspacePathSegment,
   isVisibleWorkspaceDirectoryName,
+  isVisibleWorkspaceEntryPath,
   isVisibleWorkspaceFilePath,
 } from './workspace-file-policy';
 export {
