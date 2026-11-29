@@ -20,6 +20,18 @@ The app derives runtime environment from Cloudflare Pages system variables:
 - `CF_PAGES_BRANCH=main` or `staging` maps to `appEnv: staging`.
 - Any other branch maps to `appEnv: dev/<branch>`.
 
+Pushing to `production` in `kepta/bangle-io-2` starts the Pages Git build.
+The **Verify live production release** job polls the production homepage for up
+to ten minutes for the exact `<version>+<full commit SHA>` in its HTML. A newer
+push cancels the previous verification. To repeat the check from the intended
+release checkout, run `node scripts/verify-production-deployment.js "$(git rev-parse HEAD)"`.
+
+Operators can still run **Cloudflare Production Deploy** manually from
+`bangle-io/bangle-io`. Dispatch builds the selected ref, uploads it to production
+with Wrangler, and records the Sentry release and deploy when credentials are
+configured. Select the intended ref explicitly because the two repositories'
+`production` branches can point to different commits.
+
 ## First-time local CLI setup
 
 Run from the repository root:
