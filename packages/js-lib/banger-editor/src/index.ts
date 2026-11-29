@@ -345,11 +345,24 @@ export type { ActiveTableCell, TableCellAlign, TableConfig } from './table';
 export {
   activeTableCell,
   isTableActive,
+  selectTableColumn,
+  selectTableRow,
   setColumnAlign,
   setupTable,
 } from './table';
-export type { TableMenuState } from './table-menu';
-export { $tableMenu, setupTableMenu } from './table-menu';
+export type {
+  TableHandleState,
+  TableHandleTarget,
+  TableMenuState,
+} from './table-menu';
+export {
+  $tableHandle,
+  $tableMenu,
+  clearTableHandle,
+  setTableHandleTarget,
+  setupTableMenu,
+  TABLE_HANDLE_ATTR,
+} from './table-menu';
 export type { TrailingNodeConfig } from './trailing-node';
 export { setupTrailingNode } from './trailing-node';
 export {

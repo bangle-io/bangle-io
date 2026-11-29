@@ -4,7 +4,7 @@ status: active
 type: plan
 archived: false
 created: 2026-07-01
-updated: 2026-07-01
+updated: 2026-11-29
 owner: mixed
 related_prs: []
 related_issues: []
@@ -66,6 +66,18 @@ V1 is implemented on branch `worktree-markdown-table-support` (2026-07-01):
 - Deliberate v1 constraints: "add row above" is disabled on the header row,
   and a table whose header row was deleted serializes with its first body
   row promoted to the header on the next parse.
+- Row and column handles (Phase 4, 2026-11-29): hovering a cell shows a row
+  grip on its row's left border and a column grip on its column's top border,
+  even when the cursor is outside the table.
+  `packages/js-lib/banger-editor/src/table-menu/table-handle.ts` keeps the
+  hovered cell as plugin state (remapped through edits, dropped when its
+  table, row, or column disappears) and publishes it through `$tableHandle`.
+  `packages/core/editor/src/components/table-handles.tsx` renders the grips.
+  Clicking a grip selects that row or column (`selectRow`/`selectColumn`
+  CellSelection commands) and opens a row menu (add above/below, delete) or
+  column menu (add left/right, alignment, delete). The grip's target freezes
+  while its menu is open. The cursor-anchored "Table options" dropdown stays
+  for keyboard users and whole-table deletion.
 
 Original pre-implementation notes:
 

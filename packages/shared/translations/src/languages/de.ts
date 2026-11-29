@@ -94,6 +94,10 @@ export const t = {
         deleteColumn: 'Spalte löschen',
         deleteTable: 'Tabelle löschen',
       },
+      tableHandle: {
+        rowOptions: 'Zeilenoptionen',
+        columnOptions: 'Spaltenoptionen',
+      },
     },
     sidebar: {
       newLabel: 'Neu',

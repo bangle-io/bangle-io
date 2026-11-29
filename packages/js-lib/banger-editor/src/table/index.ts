@@ -13,6 +13,8 @@ import {
   goToRowBelow,
   insertTable,
   isTableActive,
+  selectTableColumn,
+  selectTableRow,
   setColumnAlign,
 } from './table-commands';
 import { DEFAULT_CONFIG, type TableConfig } from './table-config';
@@ -26,6 +28,8 @@ export type { ActiveTableCell } from './table-commands';
 export {
   activeTableCell,
   isTableActive,
+  selectTableColumn,
+  selectTableRow,
   setColumnAlign,
 } from './table-commands';
 export type { TableCellAlign, TableConfig } from './table-config';
@@ -53,6 +57,8 @@ export function setupTable(userConfig?: TableConfig) {
       goToPrevCell: goToPrevCell(),
       goToRowBelow: goToRowBelow(),
       setColumnAlign,
+      selectRow: selectTableRow,
+      selectColumn: selectTableColumn,
     },
     query: {
       isTableActive,

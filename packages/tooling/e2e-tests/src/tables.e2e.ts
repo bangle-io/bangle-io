@@ -522,3 +522,101 @@ test('dragging a table by its drag handle moves the whole table', async ({
       ].join('\n'),
     );
 });
+
+test('row and column handles edit the hovered row and column', async ({
+  page,
+}) => {
+  const workspaceName = 'table-row-column-handles';
+  await createBrowserWorkspaceAndNote(page, {
+    workspaceName,
+    noteName: 'Home',
+  });
+
+  const source = [
+    'intro',
+    '',
+    '| Item | Count | Note |',
+    '| --- | --- | --- |',
+    '| Bolt | 2 | stocked |',
+    '| Nut | 9 | low |',
+  ].join('\n');
+  await writeStoredMarkdown(page, workspaceName, 'Home', source);
+  await page.reload();
+
+  const editor = getEditorLocator(page, {});
+  await expect(editor.locator('table')).toBeVisible();
+  const rowHandle = page.getByRole('button', { name: 'Row options' });
+  const columnHandle = page.getByRole('button', { name: 'Column options' });
+
+  // Handles only appear while hovering a table cell.
+  await editor.locator('p', { hasText: 'intro' }).hover();
+  await expect(rowHandle).toHaveCount(0);
+  await expect(columnHandle).toHaveCount(0);
+
+  // Row handle: insert a row below "Bolt", without the cursor ever being in
+  // the table.
+  await editor.locator('table td', { hasText: 'Bolt' }).hover();
+  await expect(rowHandle).toBeVisible();
+  await rowHandle.click();
+  // The menu acts on the whole row, which is highlighted while it is open.
+  await expect(
+    editor.locator('tr').nth(1).locator('.selectedCell'),
+  ).toHaveCount(3);
+  await page.getByRole('menuitem', { name: 'Add row below' }).click();
+  await expect(editor.locator('table tr')).toHaveCount(4);
+
+  // Header row: nothing can be inserted above it.
+  await editor.locator('table th', { hasText: 'Item' }).hover();
+  await rowHandle.click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Add row above' }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // Delete the "Nut" row through its own handle.
+  await editor.locator('table td', { hasText: 'Nut' }).hover();
+  await rowHandle.click();
+  await page.getByRole('menuitem', { name: 'Delete row' }).click();
+  await expect(editor.locator('table td', { hasText: 'Nut' })).toHaveCount(0);
+
+  // Column handle: right-align "Count", then delete "Note".
+  await editor.locator('table td', { hasText: '2' }).hover();
+  await expect(columnHandle).toBeVisible();
+  await columnHandle.click();
+  await page.getByRole('menuitemradio', { name: 'Right' }).click();
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Right' }),
+  ).toBeChecked();
+  await page.keyboard.press('Escape');
+
+  await editor.locator('table th', { hasText: 'Note' }).hover();
+  await columnHandle.click();
+  await page.getByRole('menuitem', { name: 'Add column left' }).click();
+  await expect(editor.locator('table th')).toHaveCount(4);
+
+  await editor.locator('table th', { hasText: 'Note' }).hover();
+  await columnHandle.click();
+  await page.getByRole('menuitem', { name: 'Delete column' }).click();
+  await expect(editor.locator('table th')).toHaveCount(3);
+
+  const expected = [
+    'intro',
+    '',
+    '| Item | Count |  |',
+    '| --- | ---: | --- |',
+    '| Bolt | 2 |  |',
+    '|  |  |  |',
+  ].join('\n');
+  await expect
+    .poll(() => readStoredMarkdown(page, workspaceName, 'Home'))
+    .toBe(expected);
+
+  // The edits persist through the Markdown save path.
+  await page.reload();
+  await expect(editor.locator('table tr')).toHaveCount(3);
+  await expect(editor.locator('table th').nth(1)).toHaveCSS(
+    'text-align',
+    'right',
+  );
+  expect(await readStoredMarkdown(page, workspaceName, 'Home')).toBe(expected);
+});

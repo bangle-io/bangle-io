@@ -560,6 +560,61 @@ export function moveCellHorizontal(
   };
 }
 
+/**
+ * Resolves the cell at (row, column) of the table starting at `tablePos`, or
+ * undefined when the position no longer holds a table or the index is out of
+ * range (e.g. a stale hover target after a row was deleted).
+ */
+function resolveTableCell(
+  state: EditorState,
+  tablePos: number,
+  row: number,
+  column: number,
+) {
+  const table = state.doc.nodeAt(tablePos);
+  if (!table || table.type !== getNodeType(state.schema, 'table')) {
+    return undefined;
+  }
+  const map = TableMap.get(table);
+  if (row < 0 || column < 0 || row >= map.height || column >= map.width) {
+    return undefined;
+  }
+  const tableStart = tablePos + 1;
+  return state.doc.resolve(tableStart + map.positionAt(row, column, table));
+}
+
+/**
+ * Selects every cell of row `row` in the table at `tablePos` as a
+ * CellSelection, so the row-scoped commands (add above/below, delete) act on
+ * it.
+ */
+export function selectTableRow(tablePos: number, row: number): Command {
+  return (state, dispatch) => {
+    const $cell = resolveTableCell(state, tablePos, row, 0);
+    if (!$cell) {
+      return false;
+    }
+    dispatch?.(state.tr.setSelection(CellSelection.rowSelection($cell)));
+    return true;
+  };
+}
+
+/**
+ * Selects every cell of column `column` in the table at `tablePos` as a
+ * CellSelection, so the column-scoped commands (add left/right, align,
+ * delete) act on it.
+ */
+export function selectTableColumn(tablePos: number, column: number): Command {
+  return (state, dispatch) => {
+    const $cell = resolveTableCell(state, tablePos, 0, column);
+    if (!$cell) {
+      return false;
+    }
+    dispatch?.(state.tr.setSelection(CellSelection.colSelection($cell)));
+    return true;
+  };
+}
+
 export function setColumnAlign(align: TableCellAlign | null): Command {
   return (state, dispatch) => {
     if (!isInTable(state)) {

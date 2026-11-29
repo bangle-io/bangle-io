@@ -13,6 +13,22 @@ import {
   type VirtualElement,
 } from '../pm-utils';
 import { store } from '../store';
+import {
+  $tableHandle,
+  clearTableHandle,
+  setTableHandleTarget,
+  tableHandlePlugin,
+} from './table-handle';
+
+export type { TableHandleState, TableHandleTarget } from './table-handle';
+// Re-exported because they appear by reference in setupTableMenu's inferred
+// return type.
+export {
+  $tableHandle,
+  clearTableHandle,
+  setTableHandleTarget,
+  TABLE_HANDLE_ATTR,
+} from './table-handle';
 
 export type TableMenuState = {
   show: boolean;
@@ -167,10 +183,14 @@ export function setupTableMenu() {
     id: 'table-menu',
     plugin: {
       tableMenu: tableMenuPlugin(),
+      tableHandle: tableHandlePlugin(),
     },
     command: {
       dismissTableMenu,
+      clearTableHandle,
+      setTableHandleTarget,
     },
     $tableMenu,
+    $tableHandle,
   });
 }
