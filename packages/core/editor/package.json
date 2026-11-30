@@ -45,7 +45,7 @@
     "date-fns": "^4.4.0",
     "github-slugger": "^2.0.0",
     "jotai": "^2.20.1",
-    "katex": "0.16.47",
+    "katex": "0.18.2",
     "lucide-react": "^1.23.0",
     "prosemirror-highlight": "^0.15.2",
     "prosemirror-view": "^1.42.3",
