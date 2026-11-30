@@ -1,7 +1,7 @@
 import {
   $tableMenu,
   type Command,
-  type TableCellAlign,
+  type EditorState,
   type TableMenuState,
 } from '@bangle.io/prosemirror-plugins';
 import { Button, DropdownMenu } from '@bangle.io/ui-components';
@@ -65,9 +65,6 @@ function TableMenuContent({
     editorView.focus();
   };
 
-  const activeCell = ext.table.query.activeTableCell(editorView.state);
-  const align: TableCellAlign | 'none' = activeCell?.align ?? 'none';
-
   return (
     <div ref={triggerRef} style={FLOATING_INITIAL_STYLE}>
       <DropdownMenu.DropdownMenu>
@@ -92,20 +89,50 @@ function TableMenuContent({
             return false;
           }}
         >
-          {TABLE_ACTIONS.filter((action) => action.section === 'insert').map(
-            (action) => (
-              <DropdownMenu.DropdownMenuItem
-                key={action.id}
-                disabled={
-                  !isTableActionAvailable(action, ext, editorView.state)
-                }
-                onClick={() => run(action.command(ext))}
-              >
-                {action.title()}
-              </DropdownMenu.DropdownMenuItem>
-            ),
-          )}
-          <DropdownMenu.DropdownMenuSeparator />
+          <TableMenuItems ext={ext} state={editorView.state} run={run} />
+        </DropdownMenu.DropdownMenuContent>
+      </DropdownMenu.DropdownMenu>
+    </div>
+  );
+}
+
+export function TableMenuItems({
+  ext,
+  state,
+  run,
+  scope,
+}: {
+  ext: Extensions;
+  state: EditorState;
+  run: (command: Command) => void;
+  scope?: 'row' | 'column';
+}) {
+  const actions = scope
+    ? TABLE_ACTIONS.filter((action) => action.scope === scope)
+    : TABLE_ACTIONS;
+  const items = (section: 'insert' | 'delete') =>
+    actions
+      .filter((action) => action.section === section)
+      .map((action) => (
+        <DropdownMenu.DropdownMenuItem
+          key={action.id}
+          className={
+            action.destructive
+              ? 'text-destructive focus:text-destructive'
+              : undefined
+          }
+          disabled={!isTableActionAvailable(action, ext, state)}
+          onClick={() => run(action.command(ext))}
+        >
+          {action.title()}
+        </DropdownMenu.DropdownMenuItem>
+      ));
+  return (
+    <>
+      {items('insert')}
+      <DropdownMenu.DropdownMenuSeparator />
+      {scope !== 'row' && (
+        <>
           <DropdownMenu.DropdownMenuLabel>
             {t.app.editor.tableMenu.alignColumn}
           </DropdownMenu.DropdownMenuLabel>
@@ -119,7 +146,7 @@ function TableMenuContent({
                 ),
               );
             }}
-            value={align}
+            value={ext.table.query.activeTableCell(state)?.align ?? 'none'}
           >
             <DropdownMenu.DropdownMenuRadioItem value="none">
               {t.app.editor.tableMenu.alignNone}
@@ -135,26 +162,9 @@ function TableMenuContent({
             </DropdownMenu.DropdownMenuRadioItem>
           </DropdownMenu.DropdownMenuRadioGroup>
           <DropdownMenu.DropdownMenuSeparator />
-          {TABLE_ACTIONS.filter((action) => action.section === 'delete').map(
-            (action) => (
-              <DropdownMenu.DropdownMenuItem
-                key={action.id}
-                className={
-                  action.destructive
-                    ? 'text-destructive focus:text-destructive'
-                    : undefined
-                }
-                disabled={
-                  !isTableActionAvailable(action, ext, editorView.state)
-                }
-                onClick={() => run(action.command(ext))}
-              >
-                {action.title()}
-              </DropdownMenu.DropdownMenuItem>
-            ),
-          )}
-        </DropdownMenu.DropdownMenuContent>
-      </DropdownMenu.DropdownMenu>
-    </div>
+        </>
+      )}
+      {items('delete')}
+    </>
   );
 }

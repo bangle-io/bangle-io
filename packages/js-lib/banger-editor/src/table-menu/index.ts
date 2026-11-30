@@ -13,6 +13,13 @@ import {
   type VirtualElement,
 } from '../pm-utils';
 import { store } from '../store';
+import { tableHandlePlugin } from './table-handle';
+
+export {
+  $tableHandle,
+  TABLE_HANDLE_ATTR,
+  type TableHandle,
+} from './table-handle';
 
 export type TableMenuState = {
   show: boolean;
@@ -167,6 +174,7 @@ export function setupTableMenu() {
     id: 'table-menu',
     plugin: {
       tableMenu: tableMenuPlugin(),
+      tableHandle: tableHandlePlugin(),
     },
     command: {
       dismissTableMenu,

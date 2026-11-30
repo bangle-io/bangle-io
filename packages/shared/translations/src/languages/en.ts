@@ -180,6 +180,10 @@ export const t = {
         deleteColumn: 'Delete column',
         deleteTable: 'Delete table',
       },
+      tableHandle: {
+        rowOptions: 'Row options',
+        columnOptions: 'Column options',
+      },
     },
     editorW: {
       experimentalNotice:

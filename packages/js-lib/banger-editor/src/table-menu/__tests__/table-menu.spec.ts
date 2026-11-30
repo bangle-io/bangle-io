@@ -8,7 +8,7 @@ import { setupParagraph } from '../../paragraph';
 import { EditorState, EditorView, Schema, TextSelection } from '../../pm';
 import { store as editorStore } from '../../store';
 import { setupTable } from '../../table';
-import { setupTableMenu } from '../index';
+import { $tableHandle, setupTableMenu } from '../index';
 
 const table = setupTable();
 const resolved = resolve([setupBase(), setupParagraph(), table]);
@@ -191,5 +191,70 @@ describe('table menu plugin view', () => {
       ),
     ).toBe(true);
     expect(menuState(second)).toBeUndefined();
+  });
+});
+
+function hoverLastCell(view: EditorView) {
+  const cell = view.dom.querySelector('td:last-child');
+  if (!cell) throw new Error('Expected a rendered table cell');
+  cell.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  const handle = editorStore.get(view.state, $tableHandle).get(view);
+  if (!handle) throw new Error('Expected row and column handles');
+  return handle;
+}
+
+describe('table hover handles', () => {
+  it('anchors each axis to its edge and selects the hovered cells without changing the cursor on hover', () => {
+    const { view } = createEditor();
+    const initialState = view.state;
+    const handle = hoverLastCell(view);
+    expect(view.state).toBe(initialState);
+    expect(handle.rowAnchorEl().textContent).toBe('a1');
+    expect(handle.columnAnchorEl().textContent).toBe('h2');
+    for (const axis of ['row', 'column'] as const) {
+      const selected: string[] = [];
+      handle.selection(axis)?.forEachCell((node) => {
+        selected.push(node.textContent);
+      });
+      expect(selected).toEqual(axis === 'row' ? ['a1', 'a2'] : ['h2', 'a2']);
+    }
+  });
+
+  it('rejects stale actions after replacement with a shorter document or a table at the same position', () => {
+    const { view } = createEditor();
+    const hovered = hoverLastCell(view);
+    view.dispatch(
+      view.state.tr.replaceWith(
+        0,
+        view.state.doc.content.size,
+        schema.node('paragraph'),
+      ),
+    );
+    expect(editorStore.get(view.state, $tableHandle).get(view)).toBeUndefined();
+    expect(hovered.selection('row')).toBeUndefined();
+    view.dispatch(
+      view.state.tr.replaceWith(
+        0,
+        view.state.doc.content.size,
+        tableDoc().content,
+      ),
+    );
+    expect(hovered.selection('column')).toBeUndefined();
+    expect(hoverLastCell(view).selection('column')).toBeDefined();
+  });
+
+  it('clears only the affected view when becoming read-only or closing an editor', () => {
+    const store = createStore();
+    const first = createEditor({ store }).view;
+    const second = createEditor({ store }).view;
+    const firstHandle = hoverLastCell(first);
+    const secondHandle = hoverLastCell(second);
+    first.setProps({ editable: () => false });
+    expect(store.get($tableHandle).has(first)).toBe(false);
+    expect(firstHandle.selection('row')).toBeUndefined();
+    expect(secondHandle.selection('row')).toBeDefined();
+    second.destroy();
+    expect(store.get($tableHandle).size).toBe(0);
+    expect(secondHandle.selection('column')).toBeUndefined();
   });
 });

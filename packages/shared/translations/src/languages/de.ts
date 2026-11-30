@@ -143,6 +143,10 @@ export const t = {
         deleteColumn: 'Spalte löschen',
         deleteTable: 'Tabelle löschen',
       },
+      tableHandle: {
+        rowOptions: 'Zeilenoptionen',
+        columnOptions: 'Spaltenoptionen',
+      },
     },
     omniSearch: {
       dialogTitle: 'Omni-Befehlsleiste',

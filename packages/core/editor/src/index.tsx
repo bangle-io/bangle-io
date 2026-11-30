@@ -10,6 +10,7 @@ import {
   InlineSelectionMenu,
   LinkMenu,
   SlashCommand,
+  TableHandles,
   TableMenu,
   WikiLinkMenu,
 } from './components';
@@ -69,6 +70,7 @@ export function Editor({
         <SlashCommand editorName={name} />
         <DatePickerMenu editorName={name} />
         <TableMenu editorName={name} />
+        <TableHandles editorName={name} />
         <WikiLinkMenu editorName={name} />
         <LinkMenu editorName={name} />
         <InlineSelectionMenu editorName={name} />
