@@ -520,7 +520,16 @@ type OpeningReadWindow = Window & {
   openingRead?: { captured: boolean; observing: boolean };
   services?: {
     core: {
-      editorEngine: { getEditorLoadStatus(name: string): { status: string } };
+      editorEngine: {
+        abortSignal: AbortSignal;
+        getEditorLoadStatus(name: string): { status: string };
+      };
+      fileSystem: {
+        readFileAsText(
+          path: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<string | undefined>;
+      };
     };
   };
 };
@@ -583,7 +592,7 @@ async function holdOpeningReadUntilChange(page: Page, fileName: string) {
   }, fileName);
 }
 
-test('external content that only reformats on save is applied, not refused', async ({
+test('typing during startup reconciliation cannot overwrite the active Native FS note', async ({
   page,
   browserName,
 }) => {
@@ -635,22 +644,75 @@ test('external content that only reformats on save is applied, not refused', asy
   // follow disk instead of going stale behind a conflict notice.
   const markdown =
     '- Standup notes:\n  https://example.com/standup\n- second item\n';
+  // Only pause the editor's read. Saves, indexing, and our independent OPFS
+  // readback must still be able to finish while the user tries to type.
+  const correction = await page.evaluateHandle((path) => {
+    const core = (window as OpeningReadWindow).services?.core;
+    if (!core) throw new Error('Missing debug services');
+    const { fileSystem, editorEngine } = core;
+    const read = fileSystem.readFileAsText.bind(fileSystem);
+    let started!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fileSystem.readFileAsText = async (wsPath, options) => {
+      const content = await read(wsPath, options);
+      if (
+        content &&
+        wsPath === path &&
+        options?.signal === editorEngine.abortSignal
+      ) {
+        started();
+        await released;
+      }
+      return content;
+    };
+    return { pending, release };
+  }, `${WORKSPACE_DIR}:reflow-note.md`);
+  const readActiveFile = () =>
+    page.evaluate(async (workspaceDir) => {
+      const dir = await (
+        await navigator.storage.getDirectory()
+      ).getDirectoryHandle(workspaceDir);
+      const handle = await dir.getFileHandle('reflow-note.md');
+      return Array.from(
+        new Uint8Array(await (await handle.getFile()).arrayBuffer()),
+      );
+    }, WORKSPACE_DIR);
+
   await externallyWriteFile(page, 'reflow-note.md', markdown);
+  await correction.evaluate((gate) => gate.pending);
+  await editor.click();
+  await page.keyboard.insertText('New text typed into the stale editor');
+  expect(await editor.evaluate((node) => node.matches(':read-write'))).toBe(
+    false,
+  );
+  expect(await readActiveFile()).toEqual([...Buffer.from(markdown)]);
+  await correction.evaluate((gate) => gate.release());
 
   await expect(editor).toContainText('Standup notes');
   await expect(editor).toContainText('second item');
   await expect(
     page.getByText(/reflow-note\.md changed on disk/),
   ).not.toBeVisible();
-  expect(
-    await page.evaluate(async (workspaceDir) => {
-      const dir = await (
-        await navigator.storage.getDirectory()
-      ).getDirectoryHandle(workspaceDir);
-      const handle = await dir.getFileHandle('reflow-note.md');
-      return (await handle.getFile()).text();
-    }, WORKSPACE_DIR),
-  ).toBe(markdown);
+  expect(await readActiveFile()).toEqual([...Buffer.from(markdown)]);
+  await editor.getByText('second item', { exact: true }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' with a local edit');
+  const saved =
+    '- Standup notes: https://example.com/standup\n- second item with a local edit';
+  // A concurrent commit can invalidate an OPFS File between getFile and arrayBuffer.
+  await expect(async () => {
+    expect(await readActiveFile()).toEqual([...Buffer.from(saved)]);
+  }).toPass({ timeout: 5_000 });
+  await page.reload();
+  await expect(editor).toContainText('second item with a local edit');
+  await expect(editor).toContainText('Standup notes');
+  expect(await readActiveFile()).toEqual([...Buffer.from(saved)]);
 });
 
 test('an external write never clobbers unsaved local edits in the open editor', async ({

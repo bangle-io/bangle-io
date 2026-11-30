@@ -240,6 +240,24 @@ describe('editor refresh on external file changes', () => {
     },
   );
 
+  it('confirms a recreated file before editing when the first read sees a partial write', async () => {
+    const { testEnv, services, domNode, mountEditor } = await setupNote('');
+    const read = vi
+      .spyOn(services.fileSystem, 'readFileAsText')
+      .mockResolvedValueOnce(undefined);
+    mountEditor();
+    await vi.waitFor(() =>
+      expect(testEnv.commonOpts.emitAppError).toHaveBeenCalledTimes(1),
+    );
+
+    read.mockResolvedValueOnce('partial');
+    await simulateExternalEdit(testEnv, services, 'complete external content');
+    await vi.waitFor(
+      () => expect(editorText(domNode)).toBe('complete external content'),
+      { timeout: 2000 },
+    );
+  });
+
   it.each([WS_NAME, undefined])(
     'reconciles a refresh for %s delivered during load',
     async (wsName) => {
@@ -259,7 +277,7 @@ describe('editor refresh on external file changes', () => {
     },
   );
 
-  it('preserves typing while a deferred refresh is reading disk', async () => {
+  it('keeps editing unavailable through a second change during the confirming read', async () => {
     const { testEnv, services, domNode, mountEditor } = await setupNote('');
     const initialRead = createDeferred<string>();
     const confirmingRead = createDeferred<string>();
@@ -268,36 +286,28 @@ describe('editor refresh on external file changes', () => {
       .mockReturnValueOnce(initialRead.promise)
       .mockResolvedValueOnce(REFLOWED_SOURCE)
       .mockReturnValueOnce(confirmingRead.promise);
-    const saving = createDeferred<void>();
-    const write = vi
-      .spyOn(services.fileSystem, 'writeFile')
-      .mockReturnValue(saving.promise);
+    const write = vi.spyOn(services.fileSystem, 'writeFile');
     mountEditor();
     await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
     initialRead.resolve('');
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
-    try {
-      expect(
-        services.editorEngine.insertMarkdownAtSelection('unsaved typing'),
-      ).toBe(true);
-      confirmingRead.resolve(REFLOWED_SOURCE);
-      await settleReconcile();
-      expect(editorText(domNode)).toBe('unsaved typing');
-      expect(write).toHaveBeenCalledTimes(1);
-    } finally {
-      saving.resolve();
-      await vi.waitFor(() =>
-        expect(services.editorEngine.hasPendingOrFailedSave()).toBe(false),
-      );
-    }
+
+    expect(services.editorEngine.insertMarkdownAtSelection('early edit')).toBe(
+      false,
+    );
+    await simulateExternalEdit(testEnv, services, 'latest disk content');
+    confirmingRead.resolve(REFLOWED_SOURCE);
+    await vi.waitFor(() =>
+      expect(editorText(domNode)).toBe('latest disk content'),
+    );
+    expect(write).not.toHaveBeenCalled();
   });
 
-  it('retains the loaded document when the deferred refresh read fails', async () => {
+  it('reports a failed corrective read and leaves the stale content uneditable', async () => {
     const { testEnv, services, domNode, mountEditor } =
       await setupNote('original');
     const initialRead = createDeferred<string>();
-    const read = vi
-      .spyOn(services.fileSystem, 'readFileAsText')
+    vi.spyOn(services.fileSystem, 'readFileAsText')
       .mockReturnValueOnce(initialRead.promise)
       .mockRejectedValueOnce(new Error('Permission lost'));
     const write = vi.spyOn(services.fileSystem, 'writeFile');
@@ -305,8 +315,17 @@ describe('editor refresh on external file changes', () => {
     await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
     initialRead.resolve('original');
 
-    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    expect(editorText(domNode)).toBe('original');
+    await vi.waitFor(() =>
+      expect(
+        asPmEditor(services.editorEngine).getEditorLoadStatus(
+          'main-test-editor',
+        ),
+      ).toMatchObject({
+        status: 'failed',
+        error: new Error('Permission lost'),
+      }),
+    );
+    expect(domNode.hasAttribute('contenteditable')).toBe(false);
     expect(write).not.toHaveBeenCalled();
   });
 

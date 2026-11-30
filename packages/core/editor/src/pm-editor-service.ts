@@ -51,7 +51,11 @@ import {
   EditorSaveQueue,
 } from './editor-save-queue';
 import { setupExtensions } from './extensions';
-import { ExternalContentSync } from './external-content-sync';
+import {
+  ExternalContentSync,
+  MAX_RECONCILE_PASSES,
+  UNSTABLE_FILE,
+} from './external-content-sync';
 import { findHeadingIndexBySlug } from './heading-slug';
 import { createLocalImageNodeView } from './local-image-node-view';
 import { createEditor, serializeEditorDocumentForSave } from './pm-setup';
@@ -119,6 +123,7 @@ function getAssetToastLabelInput(fileNames: readonly string[]): {
 }
 
 class MissingNoteError extends Error {}
+class UnstableNoteError extends Error {}
 
 type EditorEntry =
   | {
@@ -136,7 +141,7 @@ type EditorEntry =
       status: 'pending';
       wsPath: string;
       focus: boolean;
-      refreshOnReady: boolean;
+      readInvalidated: boolean;
     };
 
 type ReadyEditorEntry = Extract<EditorEntry, { editorView: unknown }>;
@@ -397,9 +402,12 @@ export class PmEditorService
         }
       } else if (entry.status === 'pending') {
         // Its initial read may already have captured the previous disk bytes.
-        entry.refreshOnReady = true;
-      } else if (entry.error instanceof MissingNoteError) {
-        // A sync tool may recreate the file after the opening read missed it.
+        entry.readInvalidated = true;
+      } else if (
+        entry.error instanceof MissingNoteError ||
+        entry.error instanceof UnstableNoteError
+      ) {
+        // A missing or continuously changing file may now be available.
         void this.loadEditor({
           domNode,
           name: entry.name,
@@ -484,34 +492,41 @@ export class PmEditorService
     wsPath: string;
   }): Promise<void> {
     const previous = this.editors.get(domNode);
+    const failed =
+      previous && 'status' in previous && previous.status === 'failed'
+        ? previous
+        : undefined;
     const pending: EditorEntry = {
       status: 'pending',
       name,
       wsPath,
       focus,
-      refreshOnReady: false,
+      readInvalidated: false,
     };
     this.editors.set(domNode, pending);
     try {
-      let content: string | undefined;
-      do {
-        pending.refreshOnReady = false;
-        content = await this.dependencies.fileSystem.readFileAsText(wsPath, {
-          signal: this.abortSignal,
-        });
-        // React may have remounted another editor on this node during the read.
+      let content: string | undefined | typeof UNSTABLE_FILE = failed
+        ? UNSTABLE_FILE
+        : await this.dependencies.fileSystem.readFileAsText(wsPath, {
+            signal: this.abortSignal,
+          });
+      // An invalidated opening snapshot must never become an editable document:
+      // its first keystroke could save stale content over the newer file.
+      for (let pass = 0; ; pass++) {
         if (this.editors.get(domNode) !== pending) return;
-        // Retry a missing snapshot only if a newer hint arrived during that read.
-      } while (content === undefined && pending.refreshOnReady);
+        if (!pending.readInvalidated && content !== UNSTABLE_FILE) break;
+        if (pass === MAX_RECONCILE_PASSES) {
+          throw new UnstableNoteError(
+            `File kept changing while opening: ${wsPath}`,
+          );
+        }
+        pending.readInvalidated = false;
+        content = await this.externalContentSync.readStableFile(wsPath);
+      }
       if (content === undefined) {
-        if (
-          previous &&
-          'status' in previous &&
-          previous.status === 'failed' &&
-          previous.error instanceof MissingNoteError
-        ) {
+        if (failed?.error instanceof MissingNoteError) {
           // Revalidation confirmed the same absence the user already saw.
-          this.editors.set(domNode, previous);
+          this.editors.set(domNode, failed);
           return;
         }
         throw new MissingNoteError(`File no longer exists: ${wsPath}`);
@@ -577,9 +592,6 @@ export class PmEditorService
           this.pendingHeading = undefined;
         }
         this.restoreCursor(editorView, wsPath);
-      }
-      if (pending.refreshOnReady) {
-        this.externalContentSync.refreshPath(wsPath);
       }
     } catch (cause) {
       if (this.editors.get(domNode) !== pending) return;
