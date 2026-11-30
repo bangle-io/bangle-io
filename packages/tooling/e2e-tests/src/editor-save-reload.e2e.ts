@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  collapseEditorSelectionAfterText,
   createBrowserWorkspaceAndNote,
   getEditorLocator,
   readStoredMarkdown,
@@ -33,6 +34,8 @@ test('protects a pending edit on navigation and saves its exact Markdown on retr
 }) => {
   const initialMarkdown = '# Meeting notes\n\nDecision';
   const appendedText = ' recorded after review.';
+  const editedParagraph = `Decision${appendedText}`;
+  const expectedMarkdown = initialMarkdown + appendedText;
   const { workspaceName, noteName, wsPath } = await seedBrowserWorkspaceAndNote(
     page,
     {
@@ -41,11 +44,22 @@ test('protects a pending edit on navigation and saves its exact Markdown on retr
       initialMarkdown,
     },
   );
-  const editorUrl = page.url();
   const editor = getEditorLocator(page, {});
   const paragraph = editor.locator('p');
   const storedMarkdown = () =>
     readStoredMarkdown(page, workspaceName, noteName);
+
+  async function dismissLeavePrompt() {
+    const [dialogType] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5000 }).then(async (dialog) => {
+        await dialog.dismiss();
+        return dialog.type();
+      }),
+      page.evaluate(() => window.location.assign('/')),
+    ]);
+    expect(dialogType).toBe('beforeunload');
+    await expect(paragraph).toHaveText(editedParagraph);
+  }
 
   await page.evaluate((target) => {
     const debugWindow = window as DebugWindow;
@@ -63,37 +77,36 @@ test('protects a pending edit on navigation and saves its exact Markdown on retr
   }, wsPath);
 
   await paragraph.click();
-  await page.keyboard.press('End');
+  await collapseEditorSelectionAfterText(page, 'Decision');
   await page.keyboard.insertText(appendedText);
   const failPendingWrite = await page.waitForFunction(
     () => (window as DebugWindow).failPendingWrite,
   );
 
-  // Attempt a full-document navigation while the only copy of the edit is in memory.
-  const [dialogType] = await Promise.all([
-    page.waitForEvent('dialog').then(async (dialog) => {
-      await dialog.dismiss();
-      return dialog.type();
-    }),
-    page.evaluate(() => window.location.assign('/')),
-  ]);
-  expect(dialogType).toBe('beforeunload');
-  await expect(page).toHaveURL(editorUrl);
+  await dismissLeavePrompt();
 
   await failPendingWrite.evaluate((fail) => fail?.());
   const retry = page.getByRole('button', { name: 'Retry save', exact: true });
   await expect(retry).toBeVisible();
-  await expect(paragraph).toHaveText(`Decision${appendedText}`);
+  await dismissLeavePrompt();
   expect(await storedMarkdown()).toBe(initialMarkdown);
 
   await retry.click();
-  const expectedMarkdown = initialMarkdown + appendedText;
   await expect.poll(storedMarkdown).toBe(expectedMarkdown);
+  await expect(retry).toBeHidden();
+
+  // Playwright accepts beforeunload by default, which would hide a stale guard.
+  const reloadDialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    reloadDialogs.push(dialog.type());
+    await dialog.accept();
+  });
   await page.reload({ waitUntil: 'domcontentloaded' });
+  expect(reloadDialogs).toEqual([]);
   await expect(
     editor.getByRole('heading', { name: 'Meeting notes' }),
   ).toBeVisible();
-  await expect(paragraph).toHaveText(`Decision${appendedText}`);
+  await expect(paragraph).toHaveText(editedParagraph);
   expect(await storedMarkdown()).toBe(expectedMarkdown);
 });
 
