@@ -612,7 +612,9 @@ test('external content that only reformats on save is applied, not refused', asy
   // browser scheduling. The editor is still loading when the change arrives.
   await expect(editor).toHaveAttribute('contenteditable', 'true');
   await holdOpeningReadUntilChange(page, 'reflow-note.md');
-  await page.reload();
+  const noteUrl = new URL(page.url());
+  noteUrl.searchParams.set('debug', 'true');
+  await page.goto(noteUrl.toString());
   await expect(editor).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => (window as OpeningReadWindow).openingRead))
