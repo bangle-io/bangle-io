@@ -26,6 +26,9 @@ function defaultCalculateNodeOffset(args: NodeOffsetCalculationArgs) {
   // For UL/OL, shift handle to the left
   if (node.matches('ul:not([data-type=taskList]) li, ol li')) {
     newRect.left -= 20;
+  } else if (node.matches('table')) {
+    // Leave room for the row options button straddling the table border.
+    newRect.left -= 10;
   }
   newRect.width = 20;
   return newRect;

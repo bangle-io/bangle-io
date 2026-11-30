@@ -598,6 +598,17 @@ test('row and column handles edit the hovered row and column', async ({
   await expect(table.getByRole('row')).toHaveCount(4);
 
   await table.getByRole('columnheader', { name: 'Item' }).hover();
+  const drag = page.getByRole('button', { name: 'Drag to move' });
+  await expect(drag).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [grip, row] = await Promise.all([
+        drag.boundingBox(),
+        rowHandle.boundingBox(),
+      ]);
+      return Boolean(grip && row && grip.x + grip.width <= row.x);
+    })
+    .toBe(true);
   await rowHandle.click();
   await expect(
     menu.getByRole('menuitem', { name: 'Add row above' }),
@@ -670,4 +681,29 @@ test('a row menu closes if a browser edit removes its target', async ({
   await expect
     .poll(() => readSeededBrowserNote(page, note))
     .toBe('| Item |\n| --- |\n| Nut |');
+});
+
+test('Escape restores the text cursor before Backspace in a single-column table', async ({
+  page,
+}) => {
+  const note = await seedBrowserWorkspaceAndNote(page, {
+    workspaceName: 'table-cancel-selection',
+    noteName: 'Home',
+    initialMarkdown: '| Item |\n| --- |\n| Bolts |',
+  });
+  const editor = getEditorLocator(page, {});
+  const table = editor.getByRole('table');
+  const cell = table.getByRole('cell', { name: 'Bolts' });
+  await cell.click();
+  await page.keyboard.press('End');
+  await table.getByRole('columnheader').hover();
+  await page.getByRole('button', { name: 'Column options' }).click();
+  await expect(table.locator('.selectedCell')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await waitForEditorFocus(page, {});
+  await page.keyboard.press('Backspace');
+  await expect(table.getByRole('cell')).toHaveText('Bolt');
+  await expect
+    .poll(() => readSeededBrowserNote(page, note))
+    .toBe('| Item |\n| --- |\n| Bolt |');
 });

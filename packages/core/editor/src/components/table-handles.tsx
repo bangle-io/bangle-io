@@ -2,12 +2,13 @@ import {
   $tableHandle,
   type Command,
   type EditorView,
+  type Selection,
   TABLE_HANDLE_ATTR,
   type TableHandle,
 } from '@bangle.io/prosemirror-plugins';
 import { Button, DropdownMenu } from '@bangle.io/ui-components';
 import { useAtomValue } from 'jotai';
-import { GripHorizontal, GripVertical } from 'lucide-react';
+import { Ellipsis, EllipsisVertical } from 'lucide-react';
 import React, { useState } from 'react';
 import type { PmEditorService } from '../pm-editor-service';
 import { useEditorCoreServices } from '../use-editor-core-services';
@@ -57,7 +58,10 @@ function AxisHandle({
   target: TableHandle;
   ext: PmEditorService['extensions'];
 }) {
-  const [opened, setOpened] = useState<TableHandle>();
+  const [opened, setOpened] = useState<{
+    target: TableHandle;
+    previousSelection: Selection;
+  }>();
   const isRow = axis === 'row';
   const floatingRef = useFloatingPosition({
     show: true,
@@ -66,7 +70,7 @@ function AxisHandle({
     mainAxisOffset: -7,
     allowFlip: false,
   });
-  const open = opened === target;
+  const open = opened?.target === target;
   const run = (command: Command) => {
     const selection = target.selection(axis);
     if (open && selection?.eq(view.state.selection)) {
@@ -74,18 +78,27 @@ function AxisHandle({
       view.focus();
     }
   };
-  const Icon = isRow ? GripVertical : GripHorizontal;
+  const Icon = isRow ? EllipsisVertical : Ellipsis;
   return (
     <div {...handleAttrs} ref={floatingRef} style={FLOATING_INITIAL_STYLE}>
       <DropdownMenu.DropdownMenu
         open={open}
-        onOpenChange={(next) => {
+        onOpenChange={(next, { reason }) => {
           if (next) {
             const selection = target.selection(axis);
             if (!selection) return;
+            setOpened({ target, previousSelection: view.state.selection });
             view.dispatch(view.state.tr.setSelection(selection));
+            return;
           }
-          setOpened(next ? target : undefined);
+          if (
+            reason === 'escape-key' &&
+            opened?.target === target &&
+            target.selection(axis)?.eq(view.state.selection)
+          ) {
+            view.dispatch(view.state.tr.setSelection(opened.previousSelection));
+          }
+          setOpened(undefined);
         }}
       >
         <DropdownMenu.DropdownMenuTrigger
