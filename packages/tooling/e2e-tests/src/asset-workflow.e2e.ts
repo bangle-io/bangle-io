@@ -6,6 +6,7 @@ import {
   expandFileTreeFolder,
   getEditorLocator,
   readStoredMarkdown,
+  seedBrowserWorkspaceAndNote,
   selectEditorText,
   writeStoredFile,
   writeStoredMarkdown,
@@ -181,7 +182,7 @@ test('pastes workspace-backed image and PDF assets, reloads, and opens asset pag
 }, testInfo) => {
   const workspaceName = `asset-workflow-${testInfo.workerIndex}-${Date.now()}`;
   const noteName = 'nested/source';
-  await createBrowserWorkspaceAndNote(page, { workspaceName, noteName });
+  await seedBrowserWorkspaceAndNote(page, { workspaceName, noteName });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
@@ -239,7 +240,7 @@ test('pasting a workspace asset replaces selected editor text', async ({
 }, testInfo) => {
   const workspaceName = `asset-paste-selection-${testInfo.workerIndex}-${Date.now()}`;
   const noteName = 'source';
-  await createBrowserWorkspaceAndNote(page, { workspaceName, noteName });
+  await seedBrowserWorkspaceAndNote(page, { workspaceName, noteName });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
@@ -259,7 +260,7 @@ test('drops workspace-backed image and PDF assets as relative Markdown', async (
 }, testInfo) => {
   const workspaceName = `asset-drop-${testInfo.workerIndex}-${Date.now()}`;
   const noteName = 'source';
-  await createBrowserWorkspaceAndNote(page, { workspaceName, noteName });
+  await seedBrowserWorkspaceAndNote(page, { workspaceName, noteName });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
@@ -354,7 +355,7 @@ test('rejects dropped files larger than the workspace storage provider limit', a
 }, testInfo) => {
   const workspaceName = `asset-drop-large-${testInfo.workerIndex}-${Date.now()}`;
   const noteName = 'source';
-  await createBrowserWorkspaceAndNote(page, { workspaceName, noteName });
+  await seedBrowserWorkspaceAndNote(page, { workspaceName, noteName });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
