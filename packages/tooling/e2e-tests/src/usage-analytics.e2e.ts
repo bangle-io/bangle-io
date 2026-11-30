@@ -142,14 +142,19 @@ test('usage opt-out persists across reloads and is respected by another open tab
     noteName: 'my-note',
     startUrl: '/?usageTest=true',
   });
-  expect(new URL(page.url()).searchParams.get('usageTest')).toBe('true');
   const second = await context.newPage();
   await second.goto(page.url());
   await expect(getEditorLocator(second, {})).toBeVisible();
+  await getEditorLocator(second, {}).click();
+  await second.keyboard.insertText('An edit with usage sharing enabled');
+  await expect
+    .poll(() => summaries.some((summary) => summary.edited === true))
+    .toBe(true);
   const preference = await openSettings(page);
   await expect(
     preference.getByRole('radio', { name: 'Enabled' }),
   ).toBeChecked();
+  const sentBeforeOptOut = [...summaries];
   await preference.getByRole('radio', { name: 'Disabled' }).click();
   await expect(
     preference.getByRole('radio', { name: 'Disabled' }),
@@ -165,14 +170,27 @@ test('usage opt-out persists across reloads and is respected by another open tab
   await expect
     .poll(() => readStoredMarkdown(second, 'usage-opt-out', 'my-note'))
     .toContain('Works with usage sharing disabled');
-  await Promise.all([page.reload(), second.reload()]);
+  // Both tabs share the usage store. Check it before reload could clear it.
+  const recordedDays = await second.evaluate(() =>
+    navigator.locks.request(
+      'bangle:usage:v1',
+      () =>
+        JSON.parse(localStorage.getItem('bangle:usage:v1') ?? '{"days":{}}')
+          .days,
+    ),
+  );
+  expect(recordedDays).toEqual({});
+  await Promise.all([
+    page.reload({ waitUntil: 'domcontentloaded' }),
+    second.reload({ waitUntil: 'domcontentloaded' }),
+  ]);
   await expect(
     preference.getByRole('radio', { name: 'Disabled' }),
   ).toBeChecked();
   await expect(getEditorLocator(second, {})).toContainText(
     'Works with usage sharing disabled',
   );
-  expect(summaries).toEqual([]);
+  expect(summaries).toEqual(sentBeforeOptOut);
 });
 
 test('an unavailable usage endpoint does not interrupt saving and retries after reload', async ({

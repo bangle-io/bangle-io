@@ -146,6 +146,9 @@ test('rename and move preserve the latest content and starred path across tabs a
   await expect(getEditorLocator(page, {})).toContainText(
     crossTabContent.trim(),
   );
+  expect(await readStoredMarkdown(page, workspaceName, 'Archive/renamed')).toBe(
+    latestContent + crossTabContent,
+  );
   await expect(starredLink(page, `${renamedName}.md`)).toHaveAttribute(
     'href',
     `/ws#route=editor&wsPath=${encodeURIComponent(movedWsPath)}`,
@@ -229,6 +232,9 @@ test('folder rename drains active edits and relocates routes, descendants, and s
     .poll(() => readStoredMarkdown(page, workspaceName, `${newDir}/source`))
     .toBe(latestContent);
   await expect(getEditorLocator(page, {})).toContainText(latestContent);
+  expect(
+    await readStoredMarkdown(page, workspaceName, `${newDir}/source`),
+  ).toBe(latestContent);
   await expect(starredLink(page, `${sourceName}.md`)).toHaveAttribute(
     'href',
     expectedUrl,

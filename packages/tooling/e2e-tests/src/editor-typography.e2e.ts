@@ -94,6 +94,9 @@ test('keeps every first heading level clear of the editor top edge', async ({
     await explorer
       .getByRole('treeitem', { name: `${name}.md`, exact: true })
       .click();
+    await expect
+      .poll(() => editor.getAttribute('data-editor-name'))
+      .toContain(`${workspaceName}:${name}.md`);
     const heading = editor.getByRole('heading', { level, name });
     await expect(heading).toHaveCSS('margin-top', '0px');
     await expect(heading).toHaveCSS('padding-top', '0px');
