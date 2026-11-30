@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from '@playwright/test';
 import {
+  createBrowserWorkspace,
   createBrowserWorkspaceAndNote,
   getEditorLocator,
   writeStoredMarkdown,
@@ -72,31 +73,34 @@ test('keeps every first heading level clear of the editor top edge', async ({
   page,
 }) => {
   const workspaceName = 'editor-first-heading-spacing';
-  const noteName = 'First heading';
-  await createBrowserWorkspaceAndNote(page, { workspaceName, noteName });
-
-  const editor = getEditorLocator(page, {});
-  await expect(editor).toHaveCSS('padding-top', '24px');
-  await expect(editor).toHaveCSS('padding-bottom', '24px');
-
-  for (let level = 1; level <= 6; level += 1) {
-    const headingText = `First heading level ${level}`;
+  await createBrowserWorkspace(page, { workspaceName });
+  const headings = [1, 2, 3, 4, 5, 6].map((level) => ({
+    level,
+    name: `First heading level ${level}`,
+  }));
+  for (const { level, name } of headings) {
     await writeStoredMarkdown(
       page,
       workspaceName,
-      noteName,
-      `${'#'.repeat(level)} ${headingText}\n\nBody`,
+      name,
+      `${'#'.repeat(level)} ${name}\n\nBody`,
     );
-    await page.reload({ waitUntil: 'networkidle' });
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
 
-    const heading = editor.getByRole('heading', {
-      level,
-      name: headingText,
-    });
+  const explorer = page.getByTestId('bangle-file-explorer');
+  const editor = getEditorLocator(page, {});
+  for (const { level, name } of headings) {
+    await explorer
+      .getByRole('treeitem', { name: `${name}.md`, exact: true })
+      .click();
+    const heading = editor.getByRole('heading', { level, name });
     await expect(heading).toHaveCSS('margin-top', '0px');
     await expect(heading).toHaveCSS('padding-top', '0px');
     await expectEditorTopInset(editor, heading, 24);
   }
+  await expect(editor).toHaveCSS('padding-top', '24px');
+  await expect(editor).toHaveCSS('padding-bottom', '24px');
 });
 
 test('uses a consistent type scale and spacing rhythm for headings', async ({

@@ -140,8 +140,9 @@ test('usage opt-out persists across reloads and is respected by another open tab
   await createBrowserWorkspaceAndNote(page, {
     workspaceName: 'usage-opt-out',
     noteName: 'my-note',
+    startUrl: '/?usageTest=true',
   });
-  await startMeasurement(page);
+  expect(new URL(page.url()).searchParams.get('usageTest')).toBe('true');
   const second = await context.newPage();
   await second.goto(page.url());
   await expect(getEditorLocator(second, {})).toBeVisible();
@@ -150,7 +151,6 @@ test('usage opt-out persists across reloads and is respected by another open tab
     preference.getByRole('radio', { name: 'Enabled' }),
   ).toBeChecked();
   await preference.getByRole('radio', { name: 'Disabled' }).click();
-  await page.reload();
   await expect(
     preference.getByRole('radio', { name: 'Disabled' }),
   ).toBeChecked();
@@ -165,11 +165,14 @@ test('usage opt-out persists across reloads and is respected by another open tab
   await expect
     .poll(() => readStoredMarkdown(second, 'usage-opt-out', 'my-note'))
     .toContain('Works with usage sharing disabled');
-  expect(summaries).toEqual([]);
-  await second.reload();
+  await Promise.all([page.reload(), second.reload()]);
+  await expect(
+    preference.getByRole('radio', { name: 'Disabled' }),
+  ).toBeChecked();
   await expect(getEditorLocator(second, {})).toContainText(
     'Works with usage sharing disabled',
   );
+  expect(summaries).toEqual([]);
 });
 
 test('an unavailable usage endpoint does not interrupt saving and retries after reload', async ({
