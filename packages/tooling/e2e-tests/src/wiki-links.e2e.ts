@@ -398,7 +398,19 @@ test('activates resolved and missing chips accessibly and keeps dark affordances
   expect(missingStyle?.textDecorationStyle).toBe('dotted');
   expect(missingStyle?.borderWidth).toBe('0px');
 
-  await target.focus();
+  await editor.focus();
+  await page.keyboard.press('Tab');
+  await expect(target).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(missing).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('button', { name: 'Collapse linked mentions' }),
+  ).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(missing).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(target).toBeFocused();
   await page.keyboard.press('Enter');
   await waitForSeededBrowserNote(page, {
     wsPath: wsPath(home.workspaceName, 'Target'),
@@ -412,6 +424,23 @@ test('activates resolved and missing chips accessibly and keeps dark affordances
   await waitForSeededBrowserNote(page, missingNote);
   await expect.poll(() => readSeededBrowserNote(page, missingNote)).toBe('');
   await expect.poll(() => readSeededBrowserNote(page, home)).toBe(homeMarkdown);
+});
+
+test('keeps Tab in the editor when its only wiki link is folded away', async ({
+  page,
+}) => {
+  await seedWikiWorkspace(page, {
+    homeMarkdown: '# Details\n\n[[Missing]]',
+    workspaceName: 'wiki-folded-tab',
+  });
+  const editor = getEditorLocator(page, {});
+  const link = editor.getByRole('link', { name: 'Missing (note not found)' });
+  await expect(link).toBeVisible();
+  await editor.getByRole('button', { name: 'Collapse section' }).click();
+  await expect(link).toBeHidden();
+  await expect(editor).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(editor).toBeFocused();
 });
 
 test('keeps literal and context-sensitive wiki syntax non-destructive across reload and navigation', async ({

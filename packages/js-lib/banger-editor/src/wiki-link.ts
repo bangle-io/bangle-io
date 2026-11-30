@@ -195,9 +195,12 @@ export function setupWikiLink(userConfig: WikiLinkConfig = {}) {
         props: {
           handleDOMEvents: {
             keydown(view, event) {
-              if (event.key !== 'Enter') return false;
+              if (event.key !== 'Enter' && event.key !== 'Tab') return false;
               const attrs = attrsFromDomTarget(event.target);
               if (!attrs) return false;
+              // Skip document keymaps (including table navigation) while the
+              // link owns focus. The browser handles Tab in either direction.
+              if (event.key === 'Tab') return true;
               userConfig.onActivate?.(view, attrs);
               event.preventDefault();
               return true;
