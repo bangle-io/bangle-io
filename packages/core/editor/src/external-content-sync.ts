@@ -5,7 +5,6 @@ import type {
   Transaction,
 } from '@bangle.io/prosemirror-plugins';
 import { TextSelection } from '@bangle.io/prosemirror-plugins';
-import type { ExternalFileChangeEvent } from '@bangle.io/service-core';
 import {
   collectLinkTargets,
   isMarkdownContentPreserved,
@@ -29,7 +28,10 @@ const PASSES_BEFORE_BACKOFF = 5;
  * writes cannot spin the sync loop forever; the next watcher event starts a
  * fresh sync.
  */
-const MAX_PASSES = 10;
+export const MAX_RECONCILE_PASSES = 10;
+
+/** The file changed between reads. Never use either snapshot as editor content. */
+export const UNSTABLE_FILE = Symbol('unstable file');
 /**
  * Backoff before the remaining passes. A writer may settle without producing
  * another watcher event, so the fast passes cannot simply give up.
@@ -85,11 +87,6 @@ function buildExternalDocReplace(
 export interface ExternalContentSyncHost {
   /** Ready, non-destroyed views currently showing `wsPath`. */
   getViews(wsPath: string): EditorView[];
-  /**
-   * wsPaths of all mounted, ready editors — scoped to one workspace when
-   * `wsName` is given.
-   */
-  getMountedWsPaths(wsName?: string): string[];
   /** Whether unsaved or failed-to-save local edits exist for the path. */
   hasPendingSaves(wsPath: string): boolean;
   readFileAsText(wsPath: string): Promise<string | undefined>;
@@ -167,7 +164,7 @@ export class ExternalContentSync {
   /**
    * wsPaths with a sync pass in flight; the boolean marks whether another
    * external event arrived meanwhile and the pass must run again. Only
-   * `handleEvent`/`syncPath` write it — passes report their own rerun needs
+   * `syncPath` writes it — passes report their own rerun needs
    * through `reconcileOnce`'s return value.
    */
   private runs = new Map<string, boolean>();
@@ -182,41 +179,30 @@ export class ExternalContentSync {
     return this.signal?.aborted === true;
   }
 
-  handleEvent(event: ExternalFileChangeEvent): void {
-    let targets: string[];
-    switch (event.type) {
-      case 'file-content-update':
-      case 'file-create': {
-        targets =
-          this.host.getViews(event.wsPath).length > 0 ? [event.wsPath] : [];
-        break;
-      }
-      case 'refresh': {
-        // A refresh scoped to a workspace only reconciles that workspace's
-        // editors; an app-wide refresh (no wsName) reconciles everything.
-        targets = this.host.getMountedWsPaths(event.wsName);
-        break;
-      }
-      default: {
-        // Deletes change the tree, not the open document's content. An open
-        // editor on the removed path keeps the user's content; its next save
-        // fails visibly through the save-error surface rather than silently
-        // recreating the file here.
-        targets = [];
-      }
-    }
-    for (const wsPath of targets) {
-      void this.syncPath(wsPath).catch((error) => {
-        if (this.aborted) {
-          // Teardown mid-pass; reads racing the abort are expected to fail.
-          return;
-        }
-        this.host.logger.warn(
-          `Failed to refresh editor from external change: ${wsPath}`,
-          error,
-        );
-      });
-    }
+  /** A watcher can fire mid-write. Require two agreeing snapshots after a quiet period. */
+  async readStableFile(
+    wsPath: string,
+  ): Promise<string | undefined | typeof UNSTABLE_FILE> {
+    await sleep(QUIET_MS, this.signal);
+    if (this.aborted) return undefined;
+    const first = await this.host.readFileAsText(wsPath);
+    if (first === undefined || this.aborted) return undefined;
+    await sleep(STABILITY_MS, this.signal);
+    if (this.aborted) return undefined;
+    const second = await this.host.readFileAsText(wsPath);
+    if (second === undefined || this.aborted) return undefined;
+    return first === second ? second : UNSTABLE_FILE;
+  }
+
+  /** Schedules stable reads for a path with a ready editor. */
+  refreshPath(wsPath: string): void {
+    void this.syncPath(wsPath).catch((error) => {
+      if (this.aborted) return;
+      this.host.logger.warn(
+        `Failed to refresh editor from external change: ${wsPath}`,
+        error,
+      );
+    });
   }
 
   /**
@@ -261,7 +247,7 @@ export class ExternalContentSync {
         passes += 1;
         const result = await this.reconcileOnce(wsPath, 'automatic');
         pendingWork = result.retry || this.runs.get(wsPath) === true;
-      } while (pendingWork && passes < MAX_PASSES && !this.aborted);
+      } while (pendingWork && passes < MAX_RECONCILE_PASSES && !this.aborted);
       if (pendingWork && !this.aborted) {
         // Every retry was spent (never-stable reads, a long IME composition,
         // or repeated snapshot-preservation failures). The editor may now be
@@ -297,36 +283,17 @@ export class ExternalContentSync {
     }
     const docsBefore = views.map((view) => view.state.doc);
 
-    let diskText: string | undefined;
-    if (mode === 'automatic') {
-      // Watcher records can fire mid-write. Wait briefly, then require two
-      // consecutive reads to agree before treating the content as settled.
-      await sleep(QUIET_MS, this.signal);
-      if (this.aborted) {
-        return outcome;
-      }
-      const firstRead = await this.host.readFileAsText(wsPath);
-      if (firstRead === undefined || this.aborted) {
-        return outcome;
-      }
-      await sleep(STABILITY_MS, this.signal);
-      if (this.aborted) {
-        return outcome;
-      }
-      diskText = await this.host.readFileAsText(wsPath);
-      if (diskText === undefined || this.aborted) {
-        return outcome;
-      }
-      if (diskText !== firstRead) {
-        outcome.retry = true;
-        return outcome;
-      }
-    } else {
-      diskText = await this.host.readFileAsText(wsPath);
-      if (diskText === undefined || this.aborted) {
-        outcome.unavailable = true;
-        return outcome;
-      }
+    const diskText =
+      mode === 'automatic'
+        ? await this.readStableFile(wsPath)
+        : await this.host.readFileAsText(wsPath);
+    if (diskText === UNSTABLE_FILE) {
+      outcome.retry = true;
+      return outcome;
+    }
+    if (diskText === undefined || this.aborted) {
+      outcome.unavailable = mode === 'user-approved';
+      return outcome;
     }
 
     // The user may have typed while disk was being read.

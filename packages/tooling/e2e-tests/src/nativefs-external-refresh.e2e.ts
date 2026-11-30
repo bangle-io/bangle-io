@@ -95,8 +95,8 @@ async function externallyRenameFile(
   );
 }
 
-async function rejectAppWritesToFile(page: Page, fileName: string) {
-  await page.evaluate(
+async function holdFailingSaves(page: Page, fileName: string) {
+  return page.evaluateHandle(
     async ({ workspaceDir, fileName }) => {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle(workspaceDir);
@@ -105,36 +105,31 @@ async function rejectAppWritesToFile(page: Page, fileName: string) {
         createWritable: FileSystemFileHandle['createWritable'];
       };
       const originalCreateWritable = prototype.createWritable;
+      // The save queue only reports a failure once there are no newer edits
+      // behind it. Hold the first write until the full phrase has been typed.
+      let finishTyping!: () => void;
+      const typed = new Promise<void>((resolve) => {
+        finishTyping = resolve;
+      });
       prototype.createWritable = async function createWritable(
         this: FileSystemFileHandle,
         options?: FileSystemCreateWritableOptions,
       ) {
         if (this.name === fileName) {
+          await typed;
           throw new DOMException('Forced save failure', 'NotAllowedError');
         }
         return originalCreateWritable.call(this, options);
       };
-      (
-        window as Window & { __restoreAppWrites?: () => void }
-      ).__restoreAppWrites = () => {
-        prototype.createWritable = originalCreateWritable;
+      return {
+        finishTyping,
+        restoreWrites: () => {
+          prototype.createWritable = originalCreateWritable;
+        },
       };
     },
     { workspaceDir: WORKSPACE_DIR, fileName },
   );
-}
-
-/**
- * Undoes {@link rejectAppWritesToFile}. A save that already failed stays
- * failed until the user retries it, so the editor remains dirty afterwards —
- * this only reopens the disk for the test's own external writes.
- */
-async function restoreAppWrites(page: Page) {
-  await page.evaluate(() => {
-    (
-      window as Window & { __restoreAppWrites?: () => void }
-    ).__restoreAppWrites?.();
-  });
 }
 
 async function createNativeFsWorkspace(page: Page) {
@@ -521,7 +516,83 @@ test('a refused external change surfaces a toast whose action loads the disk ver
   await expect(conflictToast).not.toBeVisible();
 });
 
-test('external content that only reformats on save is applied, not refused', async ({
+type OpeningReadWindow = Window & {
+  openingRead?: { captured: boolean; observing: boolean };
+  services?: {
+    core: {
+      editorEngine: {
+        abortSignal: AbortSignal;
+        getEditorLoadStatus(name: string): { status: string };
+      };
+      fileSystem: {
+        readFileAsText(
+          path: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<string | undefined>;
+      };
+    };
+  };
+};
+
+/** Holds the opening snapshot until the app's real observer delivers the external write. */
+async function holdOpeningReadUntilChange(page: Page, fileName: string) {
+  await page.addInitScript((name) => {
+    type ChangeRecord = { type: string; relativePathComponents: string[] };
+    type ObserverCallback = (records: ChangeRecord[]) => void;
+    const scope = window as typeof window &
+      OpeningReadWindow & {
+        FileSystemObserver: new (
+          callback: ObserverCallback,
+        ) => {
+          observe(
+            handle: FileSystemHandle,
+            options: { recursive: boolean },
+          ): Promise<void>;
+          disconnect(): void;
+        };
+      };
+    const state = { captured: false, observing: false };
+    scope.openingRead = state;
+    let release!: () => void;
+    const delivered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    scope.FileSystemObserver = class extends scope.FileSystemObserver {
+      constructor(callback: ObserverCallback) {
+        super((records) => {
+          callback(records);
+          if (
+            records.some(
+              (record) =>
+                record.type === 'modified' &&
+                record.relativePathComponents.join('/') === name,
+            )
+          ) {
+            release();
+          }
+        });
+      }
+      override async observe(
+        handle: FileSystemHandle,
+        options: { recursive: boolean },
+      ) {
+        await super.observe(handle, options);
+        state.observing = true;
+      }
+    };
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      const text = await read.call(this);
+      if (this.name === name && text === '') {
+        state.captured = true;
+        await delivered;
+      }
+      return text;
+    };
+  }, fileName);
+}
+
+test('typing during startup reconciliation cannot overwrite the active Native FS note', async ({
   page,
   browserName,
 }) => {
@@ -545,22 +616,103 @@ test('external content that only reformats on save is applied, not refused', asy
   await page.getByLabel('Note name').fill('reflow-note');
   await page.getByRole('button', { name: 'Create' }).click();
   const editor = getEditorLocator(page, {});
+
+  // Reopen the empty file and pin the ordering that otherwise depends on
+  // browser scheduling. The editor is still loading when the change arrives.
+  await expect(editor).toHaveAttribute('contenteditable', 'true');
+  await holdOpeningReadUntilChange(page, 'reflow-note.md');
+  const noteUrl = new URL(page.url());
+  noteUrl.searchParams.set('debug', 'true');
+  await page.goto(noteUrl.toString());
   await expect(editor).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => (window as OpeningReadWindow).openingRead))
+    .toEqual({ captured: true, observing: true });
+  expect(
+    await editor.evaluate(
+      (node) =>
+        (
+          window as OpeningReadWindow
+        ).services?.core.editorEngine.getEditorLoadStatus(
+          node.getAttribute('data-editor-name') ?? '',
+        ).status,
+    ),
+  ).toBe('pending');
 
   // Hand-wrapped list items are extremely common in real Markdown. They never
   // round-trip byte-for-byte, but parsing keeps every word, so the editor must
   // follow disk instead of going stale behind a conflict notice.
-  await externallyWriteFile(
-    page,
-    'reflow-note.md',
-    '- Standup notes:\n  https://example.com/standup\n- second item\n',
+  const markdown =
+    '- Standup notes:\n  https://example.com/standup\n- second item\n';
+  // Only pause the editor's read. Saves, indexing, and our independent OPFS
+  // readback must still be able to finish while the user tries to type.
+  const correction = await page.evaluateHandle((path) => {
+    const core = (window as OpeningReadWindow).services?.core;
+    if (!core) throw new Error('Missing debug services');
+    const { fileSystem, editorEngine } = core;
+    const read = fileSystem.readFileAsText.bind(fileSystem);
+    let started!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fileSystem.readFileAsText = async (wsPath, options) => {
+      const content = await read(wsPath, options);
+      if (
+        content &&
+        wsPath === path &&
+        options?.signal === editorEngine.abortSignal
+      ) {
+        started();
+        await released;
+      }
+      return content;
+    };
+    return { pending, release };
+  }, `${WORKSPACE_DIR}:reflow-note.md`);
+  const readActiveFile = () =>
+    page.evaluate(async (workspaceDir) => {
+      const dir = await (
+        await navigator.storage.getDirectory()
+      ).getDirectoryHandle(workspaceDir);
+      const handle = await dir.getFileHandle('reflow-note.md');
+      return Array.from(
+        new Uint8Array(await (await handle.getFile()).arrayBuffer()),
+      );
+    }, WORKSPACE_DIR);
+
+  await externallyWriteFile(page, 'reflow-note.md', markdown);
+  await correction.evaluate((gate) => gate.pending);
+  await editor.click();
+  await page.keyboard.insertText('New text typed into the stale editor');
+  expect(await editor.evaluate((node) => node.matches(':read-write'))).toBe(
+    false,
   );
+  expect(await readActiveFile()).toEqual([...Buffer.from(markdown)]);
+  await correction.evaluate((gate) => gate.release());
 
   await expect(editor).toContainText('Standup notes');
   await expect(editor).toContainText('second item');
   await expect(
     page.getByText(/reflow-note\.md changed on disk/),
   ).not.toBeVisible();
+  expect(await readActiveFile()).toEqual([...Buffer.from(markdown)]);
+  await editor.getByText('second item', { exact: true }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' with a local edit');
+  const saved =
+    '- Standup notes: https://example.com/standup\n- second item with a local edit';
+  // A concurrent commit can invalidate an OPFS File between getFile and arrayBuffer.
+  await expect(async () => {
+    expect(await readActiveFile()).toEqual([...Buffer.from(saved)]);
+  }).toPass({ timeout: 5_000 });
+  await page.reload();
+  await expect(editor).toContainText('second item with a local edit');
+  await expect(editor).toContainText('Standup notes');
+  expect(await readActiveFile()).toEqual([...Buffer.from(saved)]);
 });
 
 test('an external write never clobbers unsaved local edits in the open editor', async ({
@@ -591,18 +743,17 @@ test('an external write never clobbers unsaved local edits in the open editor', 
 
   // Break saves first so the local edit stays pending: the editor then holds
   // the only copy of the user's wording when the external write arrives.
-  await rejectAppWritesToFile(page, 'conflict-dirty.md');
+  const saves = await holdFailingSaves(page, 'conflict-dirty.md');
   await editor.click();
   await page.keyboard.type('local wording that exists nowhere else');
+  await saves.evaluate((gate) => gate.finishTyping());
   await expect(page.getByText(/Changes could not be saved/)).toBeVisible();
-  // The failed save keeps the editor dirty until the user retries; restoring
-  // writes only reopens the disk for the sync tool simulated below.
-  await restoreAppWrites(page);
 
   // A sync tool overwrites the dirty note, then creates a sentinel file.
   // Structural records wait for page return; the sentinel's later appearance
   // proves the authoritative refresh processed both disk changes, so "the
   // editor did not change" below is a real refusal rather than a race.
+  await saves.evaluate((gate) => gate.restoreWrites());
   await externallyWriteFile(
     page,
     'conflict-dirty.md',
@@ -663,9 +814,10 @@ test('an externally deleted note stays mounted while its local save is failed', 
   const editor = getEditorLocator(page, {});
   await expect(editor).toBeVisible();
 
-  await rejectAppWritesToFile(page, 'dirty-note.md');
+  const saves = await holdFailingSaves(page, 'dirty-note.md');
   await editor.click();
   await page.keyboard.type('local content that has not been saved');
+  await saves.evaluate((gate) => gate.finishTyping());
   await expect(page.getByText(/Changes could not be saved/)).toBeVisible();
 
   await externallyDeleteFile(page, 'dirty-note.md');
