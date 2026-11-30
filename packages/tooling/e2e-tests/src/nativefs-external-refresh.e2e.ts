@@ -96,7 +96,7 @@ async function externallyRenameFile(
 }
 
 async function rejectAppWritesToFile(page: Page, fileName: string) {
-  await page.evaluate(
+  return page.evaluateHandle(
     async ({ workspaceDir, fileName }) => {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle(workspaceDir);
@@ -114,27 +114,15 @@ async function rejectAppWritesToFile(page: Page, fileName: string) {
         }
         return originalCreateWritable.call(this, options);
       };
-      (
-        window as Window & { __restoreAppWrites?: () => void }
-      ).__restoreAppWrites = () => {
-        prototype.createWritable = originalCreateWritable;
+      // Only this external writer can bypass the simulated app save failure.
+      return async (content: string) => {
+        const writable = await originalCreateWritable.call(handle);
+        await writable.write(content);
+        await writable.close();
       };
     },
     { workspaceDir: WORKSPACE_DIR, fileName },
   );
-}
-
-/**
- * Undoes {@link rejectAppWritesToFile}. A save that already failed stays
- * failed until the user retries it, so the editor remains dirty afterwards —
- * this only reopens the disk for the test's own external writes.
- */
-async function restoreAppWrites(page: Page) {
-  await page.evaluate(() => {
-    (
-      window as Window & { __restoreAppWrites?: () => void }
-    ).__restoreAppWrites?.();
-  });
 }
 
 async function createNativeFsWorkspace(page: Page) {
@@ -523,6 +511,11 @@ test('a refused external change surfaces a toast whose action loads the disk ver
 
 type OpeningReadWindow = Window & {
   openingRead?: { captured: boolean; observing: boolean };
+  services?: {
+    core: {
+      editorEngine: { getEditorLoadStatus(name: string): { status: string } };
+    };
+  };
 };
 
 /** Holds the opening snapshot until the app's real observer delivers the external write. */
@@ -617,7 +610,16 @@ test('external content that only reformats on save is applied, not refused', asy
   await expect
     .poll(() => page.evaluate(() => (window as OpeningReadWindow).openingRead))
     .toEqual({ captured: true, observing: true });
-  await expect(editor).not.toHaveAttribute('contenteditable', 'true');
+  expect(
+    await editor.evaluate(
+      (node) =>
+        (
+          window as OpeningReadWindow
+        ).services?.core.editorEngine.getEditorLoadStatus(
+          node.getAttribute('data-editor-name') ?? '',
+        ).status,
+    ),
+  ).toBe('pending');
 
   // Hand-wrapped list items are extremely common in real Markdown. They never
   // round-trip byte-for-byte, but parsing keeps every word, so the editor must
@@ -670,23 +672,17 @@ test('an external write never clobbers unsaved local edits in the open editor', 
 
   // Break saves first so the local edit stays pending: the editor then holds
   // the only copy of the user's wording when the external write arrives.
-  await rejectAppWritesToFile(page, 'conflict-dirty.md');
+  const externalWriter = await rejectAppWritesToFile(page, 'conflict-dirty.md');
   await editor.click();
-  // One edit produces one failed save. The toast then covers the entire
-  // edit before the external writer reopens the file.
-  await page.keyboard.insertText('local wording that exists nowhere else');
+  await page.keyboard.type('local wording that exists nowhere else');
   await expect(page.getByText(/Changes could not be saved/)).toBeVisible();
-  // The failed save keeps the editor dirty until the user retries; restoring
-  // writes only reopens the disk for the sync tool simulated below.
-  await restoreAppWrites(page);
 
   // A sync tool overwrites the dirty note, then creates a sentinel file.
   // Structural records wait for page return; the sentinel's later appearance
   // proves the authoritative refresh processed both disk changes, so "the
   // editor did not change" below is a real refusal rather than a race.
-  await externallyWriteFile(
-    page,
-    'conflict-dirty.md',
+  await externalWriter.evaluate(
+    (write, content) => write(content),
     '# External\n\noverwritten by the sync tool\n',
   );
   await externallyWriteFile(page, 'sentinel.md', 'marker\n');

@@ -118,6 +118,8 @@ function getAssetToastLabelInput(fileNames: readonly string[]): {
   };
 }
 
+class MissingNoteError extends Error {}
+
 type EditorEntry =
   | {
       name: string;
@@ -381,7 +383,7 @@ export class PmEditorService
       return;
     }
     const readyPaths = new Set<string>();
-    for (const entry of this.editors.values()) {
+    for (const [domNode, entry] of this.editors) {
       const matches =
         event.type === 'refresh'
           ? event.wsName === undefined ||
@@ -396,6 +398,14 @@ export class PmEditorService
       } else if (entry.status === 'pending') {
         // Its initial read may already have captured the previous disk bytes.
         entry.refreshOnReady = true;
+      } else if (entry.error instanceof MissingNoteError) {
+        // A sync tool may recreate the file after the opening read missed it.
+        void this.loadEditor({
+          domNode,
+          name: entry.name,
+          wsPath: entry.wsPath,
+          focus: false,
+        });
       }
     }
     for (const wsPath of readyPaths) {
@@ -420,6 +430,10 @@ export class PmEditorService
 
     for (const [domNode, editor] of this.editors) {
       if (editor.wsPath !== oldWsPath) {
+        continue;
+      }
+      if ('status' in editor && !WsPath.isMarkdownWsPath(newWsPath)) {
+        this.unmountEditor(domNode);
         continue;
       }
       if ('status' in editor && editor.status === 'pending') {
@@ -487,7 +501,12 @@ export class PmEditorService
       // React may have remounted another editor on this same node during the read.
       if (this.editors.get(domNode) !== pending) return;
       if (content === undefined) {
-        throw new Error(`File no longer exists: ${wsPath}`);
+        if (pending.refreshOnReady) {
+          // The replacement may already exist. Retry once for this hint.
+          void this.loadEditor({ domNode, focus, name, wsPath });
+          return;
+        }
+        throw new MissingNoteError(`File no longer exists: ${wsPath}`);
       }
 
       const editorView = createEditor({
