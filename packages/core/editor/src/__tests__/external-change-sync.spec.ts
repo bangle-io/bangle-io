@@ -72,7 +72,7 @@ afterEach(() => {
   cleanupDomNodes = [];
 });
 
-async function setupEditorWithNote(initialContent: string) {
+async function setupNote(initialContent: string) {
   const controller = new AbortController();
   cleanupControllers.push(controller);
   const testEnv = createTestEnvironment({ controller });
@@ -90,17 +90,23 @@ async function setupEditorWithNote(initialContent: string) {
   document.body.append(domNode);
   cleanupDomNodes.push(domNode);
 
-  const unmountEditor = services.editorEngine.mountEditor({
-    domNode,
-    wsPath: NOTE_WS_PATH,
-    name: 'main-test-editor',
-    focus: false,
-  });
-  await vi.waitFor(() => {
-    expect(editorText(domNode)).toContain('the original note body');
-  });
+  const mountEditor = () =>
+    services.editorEngine.mountEditor({
+      domNode,
+      wsPath: NOTE_WS_PATH,
+      name: 'main-test-editor',
+      focus: false,
+    });
+  return { controller, testEnv, services, domNode, mountEditor };
+}
 
-  return { controller, testEnv, services, domNode, unmountEditor };
+async function setupEditorWithNote(initialContent: string) {
+  const setup = await setupNote(initialContent);
+  const unmountEditor = setup.mountEditor();
+  await vi.waitFor(() => {
+    expect(editorText(setup.domNode)).toContain('the original note body');
+  });
+  return { ...setup, unmountEditor };
 }
 
 // `mountEditor` turns the passed node itself into the contenteditable
@@ -143,6 +149,172 @@ async function simulateRefusedExternalEdit(
 }
 
 describe('editor refresh on external file changes', () => {
+  it('reconciles a watcher update delivered during the initial read', async () => {
+    const { testEnv, services, domNode, mountEditor } = await setupNote('');
+    const initialRead = createDeferred<string>();
+    vi.spyOn(services.fileSystem, 'readFileAsText').mockReturnValueOnce(
+      initialRead.promise,
+    );
+    const write = vi.spyOn(services.fileSystem, 'writeFile');
+    mountEditor();
+
+    await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
+    initialRead.resolve('');
+    await vi.waitFor(() =>
+      expect(editorText(domNode)).toContain('Standup notes'),
+    );
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(['stale bytes', undefined])(
+    'ignores an obsolete read after remount on the same node (%s)',
+    async (oldContent) => {
+      const { services, domNode, mountEditor } =
+        await setupNote('current content');
+      const obsolete = createDeferred<string | undefined>();
+      const current = createDeferred<string>();
+      vi.spyOn(services.fileSystem, 'readFileAsText')
+        .mockReturnValueOnce(obsolete.promise)
+        .mockReturnValueOnce(current.promise);
+      const unmount = mountEditor();
+      unmount();
+      mountEditor();
+
+      obsolete.resolve(oldContent);
+      await obsolete.promise;
+      expect(
+        asPmEditor(services.editorEngine).getEditorLoadStatus(
+          'main-test-editor',
+        ).status,
+      ).toBe('pending');
+      current.resolve('current content');
+      await vi.waitFor(() =>
+        expect(editorText(domNode)).toBe('current content'),
+      );
+    },
+  );
+
+  it('keeps an unreadable initial snapshot out of the editor even with a pending update', async () => {
+    const { testEnv, services, mountEditor } = await setupNote('');
+    const initialRead = createDeferred<string | undefined>();
+    const read = vi
+      .spyOn(services.fileSystem, 'readFileAsText')
+      .mockReturnValueOnce(initialRead.promise);
+    const write = vi.spyOn(services.fileSystem, 'writeFile');
+    mountEditor();
+    await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
+    initialRead.resolve(undefined);
+    await vi.waitFor(() =>
+      expect(
+        asPmEditor(services.editorEngine).getEditorLoadStatus(
+          'main-test-editor',
+        ).status,
+      ).toBe('failed'),
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('preserves typing while a deferred refresh is reading disk', async () => {
+    const { testEnv, services, domNode, mountEditor } = await setupNote('');
+    const initialRead = createDeferred<string>();
+    const confirmingRead = createDeferred<string>();
+    const read = vi
+      .spyOn(services.fileSystem, 'readFileAsText')
+      .mockReturnValueOnce(initialRead.promise)
+      .mockResolvedValueOnce(REFLOWED_SOURCE)
+      .mockReturnValueOnce(confirmingRead.promise);
+    const saving = createDeferred<void>();
+    const write = vi
+      .spyOn(services.fileSystem, 'writeFile')
+      .mockReturnValue(saving.promise);
+    mountEditor();
+    await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
+    initialRead.resolve('');
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    try {
+      expect(
+        services.editorEngine.insertMarkdownAtSelection('unsaved typing'),
+      ).toBe(true);
+      confirmingRead.resolve(REFLOWED_SOURCE);
+      await settleReconcile();
+      expect(editorText(domNode)).toBe('unsaved typing');
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      saving.resolve();
+      await vi.waitFor(() =>
+        expect(services.editorEngine.hasPendingOrFailedSave()).toBe(false),
+      );
+    }
+  });
+
+  it('retains the loaded document when the deferred refresh read fails', async () => {
+    const { testEnv, services, domNode, mountEditor } =
+      await setupNote('original');
+    const initialRead = createDeferred<string>();
+    const read = vi
+      .spyOn(services.fileSystem, 'readFileAsText')
+      .mockReturnValueOnce(initialRead.promise)
+      .mockRejectedValueOnce(new Error('Permission lost'));
+    const write = vi.spyOn(services.fileSystem, 'writeFile');
+    mountEditor();
+    await simulateExternalEdit(testEnv, services, REFLOWED_SOURCE);
+    initialRead.resolve('original');
+
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(editorText(domNode)).toBe('original');
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('ignores unrelated workspace, path, and deletion events during load', async () => {
+    const { testEnv, services, mountEditor } = await setupNote('');
+    const initialRead = createDeferred<string>();
+    const read = vi
+      .spyOn(services.fileSystem, 'readFileAsText')
+      .mockReturnValueOnce(initialRead.promise);
+    mountEditor();
+    testEnv.rootEmitter.emit('event::file:force-update', {
+      wsName: 'other',
+      sender: EXTERNAL_SENDER,
+    });
+    testEnv.rootEmitter.emit('event::file:update', {
+      type: 'file-content-update',
+      wsPath: `${WS_NAME}:other.md`,
+      sender: EXTERNAL_SENDER,
+    });
+    testEnv.rootEmitter.emit('event::file:update', {
+      type: 'file-delete',
+      wsPath: NOTE_WS_PATH,
+      sender: EXTERNAL_SENDER,
+    });
+    initialRead.resolve('');
+    await settleReconcile();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the destination when a note is renamed during its opening read', async () => {
+    const { testEnv, services, domNode, mountEditor } =
+      await setupNote('renamed content');
+    const oldRead = createDeferred<string>();
+    vi.spyOn(services.fileSystem, 'readFileAsText').mockReturnValueOnce(
+      oldRead.promise,
+    );
+    mountEditor();
+    const newWsPath = `${WS_NAME}:renamed.md`;
+    await services.fileStorageMemory.renameFile(NOTE_WS_PATH, { newWsPath });
+    testEnv.rootEmitter.emit('event::file:update', {
+      type: 'file-rename',
+      oldWsPath: NOTE_WS_PATH,
+      wsPath: newWsPath,
+      sender: EXTERNAL_SENDER,
+    });
+    oldRead.resolve('obsolete content');
+    await vi.waitFor(() => expect(editorText(domNode)).toBe('renamed content'));
+    expect(
+      asPmEditor(services.editorEngine).getEditorLoadStatus('main-test-editor'),
+    ).toEqual({ status: 'ready', wsPath: newWsPath });
+  });
+
   it('replaces a clean editor with the external content without re-saving it', async () => {
     const { testEnv, services, domNode } = await setupEditorWithNote(
       'the original note body',

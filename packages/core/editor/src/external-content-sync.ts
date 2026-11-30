@@ -5,7 +5,6 @@ import type {
   Transaction,
 } from '@bangle.io/prosemirror-plugins';
 import { TextSelection } from '@bangle.io/prosemirror-plugins';
-import type { ExternalFileChangeEvent } from '@bangle.io/service-core';
 import {
   collectLinkTargets,
   isMarkdownContentPreserved,
@@ -85,11 +84,6 @@ function buildExternalDocReplace(
 export interface ExternalContentSyncHost {
   /** Ready, non-destroyed views currently showing `wsPath`. */
   getViews(wsPath: string): EditorView[];
-  /**
-   * wsPaths of all mounted, ready editors — scoped to one workspace when
-   * `wsName` is given.
-   */
-  getMountedWsPaths(wsName?: string): string[];
   /** Whether unsaved or failed-to-save local edits exist for the path. */
   hasPendingSaves(wsPath: string): boolean;
   readFileAsText(wsPath: string): Promise<string | undefined>;
@@ -167,7 +161,7 @@ export class ExternalContentSync {
   /**
    * wsPaths with a sync pass in flight; the boolean marks whether another
    * external event arrived meanwhile and the pass must run again. Only
-   * `handleEvent`/`syncPath` write it — passes report their own rerun needs
+   * `syncPath` writes it — passes report their own rerun needs
    * through `reconcileOnce`'s return value.
    */
   private runs = new Map<string, boolean>();
@@ -182,41 +176,15 @@ export class ExternalContentSync {
     return this.signal?.aborted === true;
   }
 
-  handleEvent(event: ExternalFileChangeEvent): void {
-    let targets: string[];
-    switch (event.type) {
-      case 'file-content-update':
-      case 'file-create': {
-        targets =
-          this.host.getViews(event.wsPath).length > 0 ? [event.wsPath] : [];
-        break;
-      }
-      case 'refresh': {
-        // A refresh scoped to a workspace only reconciles that workspace's
-        // editors; an app-wide refresh (no wsName) reconciles everything.
-        targets = this.host.getMountedWsPaths(event.wsName);
-        break;
-      }
-      default: {
-        // Deletes change the tree, not the open document's content. An open
-        // editor on the removed path keeps the user's content; its next save
-        // fails visibly through the save-error surface rather than silently
-        // recreating the file here.
-        targets = [];
-      }
-    }
-    for (const wsPath of targets) {
-      void this.syncPath(wsPath).catch((error) => {
-        if (this.aborted) {
-          // Teardown mid-pass; reads racing the abort are expected to fail.
-          return;
-        }
-        this.host.logger.warn(
-          `Failed to refresh editor from external change: ${wsPath}`,
-          error,
-        );
-      });
-    }
+  /** Schedules stable reads for a path with a ready editor. */
+  refreshPath(wsPath: string): void {
+    void this.syncPath(wsPath).catch((error) => {
+      if (this.aborted) return;
+      this.host.logger.warn(
+        `Failed to refresh editor from external change: ${wsPath}`,
+        error,
+      );
+    });
   }
 
   /**
