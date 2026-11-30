@@ -2,6 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import {
   clearEditor,
   collapseEditorSelection,
+  collapseEditorSelectionAfterText,
   expectNoPageHorizontalOverflow,
   getEditorLocator,
   readSeededBrowserNote,
@@ -423,6 +424,38 @@ test('activates resolved and missing chips accessibly and keeps dark affordances
   const missingNote = { wsPath: wsPath(home.workspaceName, 'Missing') };
   await waitForSeededBrowserNote(page, missingNote);
   await expect.poll(() => readSeededBrowserNote(page, missingNote)).toBe('');
+  await expect.poll(() => readSeededBrowserNote(page, home)).toBe(homeMarkdown);
+});
+
+test('tabs between focused wiki links without extending a table or outdenting a list', async ({
+  page,
+}) => {
+  const homeMarkdown = [
+    '| Heading |',
+    '| --- |',
+    '| Final cell [[Cell]] |',
+    '',
+    '- Parent',
+    '  - Nested item [[Item]]',
+  ].join('\n');
+  const home = await seedWikiWorkspace(page, {
+    homeMarkdown,
+    workspaceName: 'wiki-structured-tab',
+  });
+  const editor = getEditorLocator(page, {});
+  const cellLink = editor.getByRole('link', { name: 'Cell (note not found)' });
+  const itemLink = editor.getByRole('link', { name: 'Item (note not found)' });
+
+  await collapseEditorSelectionAfterText(page, 'Final cell');
+  await cellLink.focus();
+  await page.keyboard.press('Tab');
+  await expect(itemLink).toBeFocused();
+  await expect(editor.getByRole('row')).toHaveCount(2);
+
+  await collapseEditorSelectionAfterText(page, 'Nested item');
+  await itemLink.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(cellLink).toBeFocused();
   await expect.poll(() => readSeededBrowserNote(page, home)).toBe(homeMarkdown);
 });
 

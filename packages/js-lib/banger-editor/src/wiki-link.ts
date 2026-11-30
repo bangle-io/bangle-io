@@ -43,22 +43,6 @@ function displayText(attrs: WikiLinkAttrs): string {
   return (finalSegment ?? target).replace(/\.(?:md|markdown)$/i, '');
 }
 
-function attrsFromDomTarget(target: EventTarget | null): WikiLinkAttrs | null {
-  const element =
-    target instanceof HTMLElement
-      ? target.closest<HTMLElement>('span[data-wiki-link]')
-      : null;
-  const wikiTarget = element?.dataset.wikiLink;
-  if (!wikiTarget) {
-    return null;
-  }
-  const attrs = {
-    target: wikiTarget,
-    label: element.dataset.wikiLabel ?? null,
-  };
-  return serializeWikiLinkAttrs(attrs) ? attrs : null;
-}
-
 function getAttrsFromDom(dom: HTMLElement): WikiLinkAttrs | false {
   const target = dom.dataset.wikiLink;
   if (!target) {
@@ -196,11 +180,15 @@ export function setupWikiLink(userConfig: WikiLinkConfig = {}) {
           handleDOMEvents: {
             keydown(view, event) {
               if (event.key !== 'Enter' && event.key !== 'Tab') return false;
-              const attrs = attrsFromDomTarget(event.target);
-              if (!attrs) return false;
+              const link =
+                event.target instanceof HTMLElement &&
+                event.target.closest<HTMLElement>('span[data-wiki-link]');
+              if (!link) return false;
               // Skip document keymaps (including table navigation) while the
               // link owns focus. The browser handles Tab in either direction.
               if (event.key === 'Tab') return true;
+              const attrs = getAttrsFromDom(link);
+              if (!attrs) return false;
               userConfig.onActivate?.(view, attrs);
               event.preventDefault();
               return true;

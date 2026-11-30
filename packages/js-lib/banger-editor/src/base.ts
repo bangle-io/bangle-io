@@ -146,7 +146,10 @@ function hasFocusableEditorControl(editor: HTMLElement): boolean {
       control.tabIndex >= 0 &&
       !control.hasAttribute('disabled') &&
       control.getAttribute('aria-disabled') !== 'true' &&
-      control.checkVisibility?.({ visibilityProperty: true }) !== false,
+      !control.closest('[inert]') &&
+      (control.checkVisibility?.({ visibilityProperty: true }) ??
+        (control.offsetHeight > 0 &&
+          getComputedStyle(control).visibility === 'visible')),
   );
 }
 
