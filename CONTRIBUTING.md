@@ -141,9 +141,17 @@ Open pull requests against `main` by default. If an older clone still points
 `origin/HEAD` at the previous default, run `git fetch origin main` followed
 by `git remote set-head origin -a` to refresh it.
 
-Before retargeting an existing pull request, check out its head branch, run
-`git fetch origin main`, and inspect `git diff origin/main...HEAD` for changes
-inherited from its old base.
+Before retargeting a pull request to `main`, compare its published head with
+`main`. Replace `NUMBER` with the pull request number.
+
+```bash
+git fetch origin main
+git fetch origin pull/NUMBER/head
+git diff origin/main...FETCH_HEAD
+```
+
+If the diff includes unrelated changes from the old base, start a branch from
+`main` and apply just the intended changes there.
 
 Follow the [task completion requirements](./AGENTS.md#task-completion-requirements)
 for local lint, affected tests, Knip, and desktop checks. For example, these
