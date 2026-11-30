@@ -95,7 +95,7 @@ async function externallyRenameFile(
   );
 }
 
-async function rejectAppWritesToFile(page: Page, fileName: string) {
+async function holdFailingSaves(page: Page, fileName: string) {
   return page.evaluateHandle(
     async ({ workspaceDir, fileName }) => {
       const root = await navigator.storage.getDirectory();
@@ -105,23 +105,27 @@ async function rejectAppWritesToFile(page: Page, fileName: string) {
         createWritable: FileSystemFileHandle['createWritable'];
       };
       const originalCreateWritable = prototype.createWritable;
+      // The save queue only reports a failure once there are no newer edits
+      // behind it. Hold the first write until the full phrase has been typed.
+      let finishTyping!: () => void;
+      const typed = new Promise<void>((resolve) => {
+        finishTyping = resolve;
+      });
       prototype.createWritable = async function createWritable(
         this: FileSystemFileHandle,
         options?: FileSystemCreateWritableOptions,
       ) {
         if (this.name === fileName) {
+          await typed;
           throw new DOMException('Forced save failure', 'NotAllowedError');
         }
         return originalCreateWritable.call(this, options);
       };
-      // Only this external writer can bypass the simulated app save failure.
-      return async (content: string) => {
-        const writable = await originalCreateWritable.call(handle);
-        await writable.write(content);
-        await writable.close();
-        // Subsequent app writes must reach disk so the final byte assertion
-        // catches any accidental save over the external version.
-        prototype.createWritable = originalCreateWritable;
+      return {
+        finishTyping,
+        restoreWrites: () => {
+          prototype.createWritable = originalCreateWritable;
+        },
       };
     },
     { workspaceDir: WORKSPACE_DIR, fileName },
@@ -675,17 +679,20 @@ test('an external write never clobbers unsaved local edits in the open editor', 
 
   // Break saves first so the local edit stays pending: the editor then holds
   // the only copy of the user's wording when the external write arrives.
-  const externalWriter = await rejectAppWritesToFile(page, 'conflict-dirty.md');
+  const saves = await holdFailingSaves(page, 'conflict-dirty.md');
   await editor.click();
   await page.keyboard.type('local wording that exists nowhere else');
+  await saves.evaluate((gate) => gate.finishTyping());
   await expect(page.getByText(/Changes could not be saved/)).toBeVisible();
 
   // A sync tool overwrites the dirty note, then creates a sentinel file.
   // Structural records wait for page return; the sentinel's later appearance
   // proves the authoritative refresh processed both disk changes, so "the
   // editor did not change" below is a real refusal rather than a race.
-  await externalWriter.evaluate(
-    (write, content) => write(content),
+  await saves.evaluate((gate) => gate.restoreWrites());
+  await externallyWriteFile(
+    page,
+    'conflict-dirty.md',
     '# External\n\noverwritten by the sync tool\n',
   );
   await externallyWriteFile(page, 'sentinel.md', 'marker\n');
@@ -743,9 +750,10 @@ test('an externally deleted note stays mounted while its local save is failed', 
   const editor = getEditorLocator(page, {});
   await expect(editor).toBeVisible();
 
-  await rejectAppWritesToFile(page, 'dirty-note.md');
+  const saves = await holdFailingSaves(page, 'dirty-note.md');
   await editor.click();
   await page.keyboard.type('local content that has not been saved');
+  await saves.evaluate((gate) => gate.finishTyping());
   await expect(page.getByText(/Changes could not be saved/)).toBeVisible();
 
   await externallyDeleteFile(page, 'dirty-note.md');
