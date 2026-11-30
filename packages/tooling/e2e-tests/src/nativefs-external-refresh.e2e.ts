@@ -716,9 +716,8 @@ test('existing empty native folders remain usable across reload and external rem
   await expect(
     explorer.getByRole('treeitem', { name: /todo.*inner/ }),
   ).toBeVisible();
-  await expect(
-    explorer.getByRole('treeitem', { name: /^\.hidden$/ }),
-  ).toHaveCount(0);
+  const hiddenFolder = explorer.getByRole('treeitem', { name: /^\.hidden$/ });
+  await expect(hiddenFolder).toHaveCount(0);
   await explorer.getByRole('button', { name: 'Show Notes Only' }).click();
   await expect(keepEmpty).toBeVisible();
 
@@ -795,6 +794,7 @@ test('existing empty native folders remain usable across reload and external rem
   await page.reload();
   await expect(getEditorLocator(page, {})).toContainText(noteContent);
   await expect(keepEmpty).toBeVisible();
+  await expect(hiddenFolder).toHaveCount(0);
 
   // Move offers the now-empty source folder, as well as the root and all
   // real ancestor folders. It must not offer the current parent as a no-op.
