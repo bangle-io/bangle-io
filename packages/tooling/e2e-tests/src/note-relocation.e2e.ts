@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
   createBrowserWorkspaceAndNote,
+  createNoteFromWorkspaceHome,
   getEditorLocator,
   readStoredMarkdown,
   waitForEditorFocus,
@@ -29,6 +30,28 @@ function starredLink(page: Page, fileName: string) {
     .getByRole('link', { name: fileName });
 }
 
+async function createRelocationNotes(
+  page: Page,
+  workspaceName: string,
+  sourceName: string,
+  siblingName: string,
+  siblingContent: string,
+) {
+  await createBrowserWorkspaceAndNote(page, {
+    workspaceName,
+    noteName: siblingName,
+  });
+  await getEditorLocator(page, {}).fill(siblingContent);
+  await expect
+    .poll(() => readStoredMarkdown(page, workspaceName, siblingName))
+    .toBe(siblingContent);
+  await page.getByRole('link', { name: 'Workspace home', exact: true }).click();
+  await createNoteFromWorkspaceHome(page, {
+    workspaceName,
+    noteName: sourceName,
+  });
+}
+
 test('rename and move preserve the latest content and starred path across tabs and reload', async ({
   context,
   page,
@@ -41,17 +64,13 @@ test('rename and move preserve the latest content and starred path across tabs a
   const latestContent = 'Latest content before relocation';
   const crossTabContent = ' edited from the second tab after rename';
 
-  await createBrowserWorkspaceAndNote(page, {
-    workspaceName,
-    noteName: sourceName,
-  });
-  await writeStoredMarkdown(
+  await createRelocationNotes(
     page,
     workspaceName,
+    sourceName,
     'Archive/existing',
     'Existing archive note',
   );
-  await page.reload({ waitUntil: 'domcontentloaded' });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
@@ -120,17 +139,20 @@ test('rename and move preserve the latest content and starred path across tabs a
   );
 
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect
+    .poll(() => readStoredMarkdown(page, workspaceName, 'Archive/renamed'))
+    .toBe(latestContent + crossTabContent);
   await expect(getEditorLocator(page, {})).toContainText(latestContent);
   await expect(getEditorLocator(page, {})).toContainText(
     crossTabContent.trim(),
+  );
+  expect(await readStoredMarkdown(page, workspaceName, 'Archive/renamed')).toBe(
+    latestContent + crossTabContent,
   );
   await expect(starredLink(page, `${renamedName}.md`)).toHaveAttribute(
     'href',
     `/ws#route=editor&wsPath=${encodeURIComponent(movedWsPath)}`,
   );
-  await expect
-    .poll(() => readStoredMarkdown(page, workspaceName, 'Archive/renamed'))
-    .toContain(latestContent);
   await expect
     .poll(() => readStoredMarkdown(page, workspaceName, sourceName))
     .toBeUndefined();
@@ -151,17 +173,13 @@ test('folder rename drains active edits and relocates routes, descendants, and s
   const newWsPath = `${workspaceName}:${newDir}/${sourceName}.md`;
   const latestContent = 'Latest edit immediately before folder rename';
 
-  await createBrowserWorkspaceAndNote(page, {
-    workspaceName,
-    noteName: `${oldDir}/${sourceName}`,
-  });
-  await writeStoredMarkdown(
+  await createRelocationNotes(
     page,
     workspaceName,
+    `${oldDir}/${sourceName}`,
     `${oldDir}/nested/other`,
     'Nested sibling content',
   );
-  await page.reload({ waitUntil: 'domcontentloaded' });
 
   const editor = getEditorLocator(page, {});
   await editor.click();
@@ -210,7 +228,13 @@ test('folder rename drains active edits and relocates routes, descendants, and s
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page).toHaveURL(expectedUrl);
+  await expect
+    .poll(() => readStoredMarkdown(page, workspaceName, `${newDir}/source`))
+    .toBe(latestContent);
   await expect(getEditorLocator(page, {})).toContainText(latestContent);
+  expect(
+    await readStoredMarkdown(page, workspaceName, `${newDir}/source`),
+  ).toBe(latestContent);
   await expect(starredLink(page, `${sourceName}.md`)).toHaveAttribute(
     'href',
     expectedUrl,

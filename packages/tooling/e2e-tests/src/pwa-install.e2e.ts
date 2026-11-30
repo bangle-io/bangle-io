@@ -357,60 +357,53 @@ test('an already-open app consumes a protocol LaunchQueue target once', async ({
   await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
 });
 
-test('manifest search and new-note shortcuts consume their launch query and act in the seeded workspace', async ({
+test('manifest search shortcut opens once across reload', async ({ page }) => {
+  await page.goto('/?shortcut=search', { waitUntil: 'commit' });
+  // Launch handling replaces the URL during boot. Wait for the committed
+  // document's modules before starting the assertion on the search UI.
+  await page.waitForLoadState('domcontentloaded');
+  const search = page.getByRole('dialog', { name: 'Omni command bar' });
+  await expect(search.getByRole('combobox')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.location.search)).toBe('');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(
+    page.getByRole('button', { name: 'Create Workspace' }),
+  ).toBeVisible();
+  await expect(search).toHaveCount(0);
+});
+
+test('manifest new-note shortcut creates a note in the most recent workspace once across reload', async ({
   page,
 }) => {
-  await test.step('open then dismiss search', async () => {
-    // Consuming the launch query immediately updates the client route. Waiting
-    // only for the response commit keeps this navigation stable while the app
-    // performs that intentional client-side URL cleanup.
-    await page.goto('/?shortcut=search', { waitUntil: 'commit' });
-    await expect(
-      page.getByPlaceholder('Type a command or search...'),
-    ).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => window.location.search))
-      .toBe('');
-    await page.keyboard.press('Escape');
-    await expect(
-      page.getByPlaceholder('Type a command or search...'),
-    ).toHaveCount(0);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(
-      page.getByPlaceholder('Type a command or search...'),
-    ).toHaveCount(0);
+  await seedBrowserWorkspaceAndNote(page, {
+    noteName: 'older-workspace-note',
+    workspaceName: 'pwa-shortcut-older-ws',
+  });
+  const workspaceName = 'pwa-shortcut-recent-ws';
+  await seedBrowserWorkspaceAndNote(page, {
+    noteName: 'recent-workspace-note',
+    workspaceName,
   });
 
-  await test.step('create a note in the most recent available workspace', async () => {
-    await seedBrowserWorkspaceAndNote(page, {
-      noteName: 'older-workspace-note',
-      workspaceName: 'pwa-shortcut-older-ws',
-    });
-    const workspaceName = 'pwa-shortcut-recent-ws';
-    await seedBrowserWorkspaceAndNote(page, {
-      noteName: 'recent-workspace-note',
-      workspaceName,
-    });
+  await page.goto('/?shortcut=new-note', { waitUntil: 'commit' });
+  await page.waitForLoadState('domcontentloaded');
+  await expect(page.getByLabel('Note name')).toBeVisible();
+  await page.getByLabel('Note name').fill('shortcut-created-note');
+  await page.getByRole('button', { name: 'Create' }).click();
 
-    await page.goto('/?shortcut=new-note', { waitUntil: 'commit' });
-    await expect(page.getByLabel('Note name')).toBeVisible();
-    await page.getByLabel('Note name').fill('shortcut-created-note');
-    await page.getByRole('button', { name: 'Create' }).click();
+  const editor = getEditorLocator(page, {});
+  await expect(editor).toBeVisible();
+  await expect
+    .poll(() => editor.getAttribute('data-editor-name'))
+    .toContain(`${workspaceName}:shortcut-created-note.md`);
+  await expect.poll(() => page.evaluate(() => window.location.search)).toBe('');
 
-    const editor = getEditorLocator(page, {});
-    await expect(editor).toBeVisible();
-    await expect
-      .poll(() => editor.getAttribute('data-editor-name'))
-      .toContain(`${workspaceName}:shortcut-created-note.md`);
-    await expect
-      .poll(() => page.evaluate(() => window.location.search))
-      .toBe('');
-
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByLabel('Note name')).toHaveCount(0);
-    await expect(editor).toBeVisible();
-    await expect
-      .poll(() => editor.getAttribute('data-editor-name'))
-      .toContain(`${workspaceName}:shortcut-created-note.md`);
-  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(editor).toBeVisible();
+  await expect
+    .poll(() => editor.getAttribute('data-editor-name'))
+    .toContain(`${workspaceName}:shortcut-created-note.md`);
+  await expect(page.getByLabel('Note name')).toHaveCount(0);
 });
