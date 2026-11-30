@@ -205,16 +205,20 @@ describe('editor refresh on external file changes', () => {
       );
       const write = vi.spyOn(services.fileSystem, 'writeFile');
       mountEditor();
+      const status = () =>
+        asPmEditor(services.editorEngine).getEditorLoadStatus(
+          'main-test-editor',
+        ).status;
       if (when === 'after') {
         initialRead.resolve(undefined);
-        await vi.waitFor(() =>
-          expect(
-            asPmEditor(services.editorEngine).getEditorLoadStatus(
-              'main-test-editor',
-            ).status,
-          ).toBe('failed'),
-        );
+        await vi.waitFor(() => expect(status()).toBe('failed'));
         expect(domNode.hasAttribute('contenteditable')).toBe(false);
+        testEnv.rootEmitter.emit('event::file:force-update', {
+          wsName: WS_NAME,
+          sender: EXTERNAL_SENDER,
+        });
+        expect(status()).toBe('pending');
+        await vi.waitFor(() => expect(status()).toBe('failed'));
       }
       await services.fileStorageMemory.createFile(
         NOTE_WS_PATH,
@@ -228,6 +232,9 @@ describe('editor refresh on external file changes', () => {
       if (when === 'before') initialRead.resolve(undefined);
       await vi.waitFor(() =>
         expect(editorText(domNode)).toContain('Standup notes'),
+      );
+      expect(testEnv.commonOpts.emitAppError).toHaveBeenCalledTimes(
+        when === 'after' ? 1 : 0,
       );
       expect(write).not.toHaveBeenCalled();
     },

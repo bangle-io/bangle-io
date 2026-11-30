@@ -483,6 +483,7 @@ export class PmEditorService
     name: string;
     wsPath: string;
   }): Promise<void> {
+    const previous = this.editors.get(domNode);
     const pending: EditorEntry = {
       status: 'pending',
       name,
@@ -492,18 +493,25 @@ export class PmEditorService
     };
     this.editors.set(domNode, pending);
     try {
-      const content = await this.dependencies.fileSystem.readFileAsText(
-        wsPath,
-        {
+      let content: string | undefined;
+      do {
+        pending.refreshOnReady = false;
+        content = await this.dependencies.fileSystem.readFileAsText(wsPath, {
           signal: this.abortSignal,
-        },
-      );
-      // React may have remounted another editor on this same node during the read.
-      if (this.editors.get(domNode) !== pending) return;
+        });
+        // React may have remounted another editor on this node during the read.
+        if (this.editors.get(domNode) !== pending) return;
+        // Retry a missing snapshot only if a newer hint arrived during that read.
+      } while (content === undefined && pending.refreshOnReady);
       if (content === undefined) {
-        if (pending.refreshOnReady) {
-          // The replacement may already exist. Retry once for this hint.
-          void this.loadEditor({ domNode, focus, name, wsPath });
+        if (
+          previous &&
+          'status' in previous &&
+          previous.status === 'failed' &&
+          previous.error instanceof MissingNoteError
+        ) {
+          // Revalidation confirmed the same absence the user already saw.
+          this.editors.set(domNode, previous);
           return;
         }
         throw new MissingNoteError(`File no longer exists: ${wsPath}`);

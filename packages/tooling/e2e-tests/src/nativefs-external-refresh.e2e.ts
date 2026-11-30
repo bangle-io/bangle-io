@@ -119,6 +119,9 @@ async function rejectAppWritesToFile(page: Page, fileName: string) {
         const writable = await originalCreateWritable.call(handle);
         await writable.write(content);
         await writable.close();
+        // Subsequent app writes must reach disk so the final byte assertion
+        // catches any accidental save over the external version.
+        prototype.createWritable = originalCreateWritable;
       };
     },
     { workspaceDir: WORKSPACE_DIR, fileName },
