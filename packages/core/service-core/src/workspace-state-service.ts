@@ -156,12 +156,10 @@ export class WorkspaceStateService extends BaseService {
   );
 
   /**
-   * Tracks whether the most recent workspace file listing succeeded. On
-   * failure the last known file tree is preserved (see hookMount), so
-   * consumers should use this atom to surface a recoverable error state
-   * instead of treating the preserved tree as fresh.
+   * The first listing is pending until it settles. Refreshes within that
+   * workspace keep its last result and recovery actions visible.
    */
-  $fileTreeListState = atom<FileTreeListState>(FILE_TREE_LIST_LOADING);
+  $fileTreeListState = atom<FileTreeListState>(FILE_TREE_LIST_OK);
 
   $wsPaths = atom<WsFilePath[]>((get) => {
     return get(this.$rawWsPaths)
@@ -492,8 +490,11 @@ export class WorkspaceStateService extends BaseService {
           if (this.fileTreeWsName !== wsName) {
             this.fileTreeWsName = wsName;
             set(this.$rawWsPaths, EMPTY_STRING_ARRAY);
+            set(
+              this.$fileTreeListState,
+              wsName ? FILE_TREE_LIST_LOADING : FILE_TREE_LIST_OK,
+            );
           }
-          set(this.$fileTreeListState, FILE_TREE_LIST_LOADING);
           if (!wsName) {
             return;
           }

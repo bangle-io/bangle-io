@@ -843,10 +843,27 @@ describe('WorkspaceStateService file tree updates', () => {
       });
     });
 
+    const blockedScan = createDeferred<string[]>();
+    const retry = vi
+      .spyOn(services.fileSystem, 'listWorkspaceEntries')
+      .mockReturnValueOnce(blockedScan.promise);
+    retry.mockClear();
+    services.fileSystem.refreshFileTree();
+    await vi.waitUntil(() => retry.mock.calls.length > 0);
+    expect(store.get(services.workspaceState.$fileTreeListState).status).toBe(
+      'native-fs-directory-not-found',
+    );
+
     // A missing folder is a recovery state, never an empty-workspace success.
     expect(
       services.workspaceState.resolveAtoms().wsPaths.map((path) => path.wsPath),
     ).not.toEqual([]);
+    blockedScan.resolve([]);
+    await vi.waitFor(() => {
+      expect(store.get(services.workspaceState.$fileTreeListState).status).toBe(
+        'ok',
+      );
+    });
   });
 
   it('does not expose ignored Markdown files returned by storage scans', async () => {

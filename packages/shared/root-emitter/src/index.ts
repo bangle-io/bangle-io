@@ -24,6 +24,8 @@ export type RootEvents =
   | {
       event: 'event::app:reload-ui';
       payload: {
+        /** Let each tab finish writing with its current storage handles before remounting. */
+        afterPendingSaves?: true;
         sender: EventSenderMetadata;
       };
     }

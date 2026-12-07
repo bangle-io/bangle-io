@@ -58,9 +58,9 @@ export const nativeFsRecoveryHandlers = [
         rootDirHandle,
       }));
 
-      // Recreate the service graph so every Native FS handle cache observes
-      // the newly stored directory before any reads or writes resume.
-      workbenchState.reloadUi();
+      // Each tab must finish its existing writes to their original folder
+      // before it discards the editor and adopts the selected handle.
+      workbenchState.reloadUi({ afterPendingSaves: true });
     },
   ),
   c(
