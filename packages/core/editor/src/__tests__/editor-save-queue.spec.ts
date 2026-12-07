@@ -82,6 +82,39 @@ describe('EditorSaveQueue', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it('waits for active writes and retains the latest failed Markdown for a remount', async () => {
+    const coordinator = createEditorSaveCoordinator();
+    const first = createDeferred<void>();
+    const second = createDeferred<void>();
+    const write = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const queue = new EditorSaveQueue(write, vi.fn(), coordinator);
+    const path = 'workspace:note.md';
+    queue.enqueue(path, 'older revision');
+    const settled = vi.fn();
+    const finishing = coordinator.waitForActiveWrites().then(settled);
+    expect(queue.getUnsavedMarkdown(path)).toBe('older revision');
+    queue.enqueue(path, '');
+    expect(queue.getUnsavedMarkdown(path)).toBe('');
+    first.resolve();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(settled).not.toHaveBeenCalled();
+    second.reject(new Error('Folder was moved'));
+    await finishing;
+
+    const newWriter = vi.fn().mockResolvedValue(undefined);
+    const remounted = new EditorSaveQueue(newWriter, vi.fn(), coordinator);
+    expect(remounted.getFailedSavePaths()).toEqual([path]);
+    expect(remounted.getUnsavedMarkdown(path)).toBe('');
+    expect(remounted.retryFailed(path)).toBe(true);
+    await coordinator.waitForActiveWrites();
+    expect(newWriter).toHaveBeenCalledWith(path, '');
+    expect(remounted.getFailedSavePaths()).toEqual([]);
+    expect(remounted.getUnsavedMarkdown(path)).toBeUndefined();
+  });
+
   it('notifies subscribers as protection becomes dirty and clean', async () => {
     const write = createDeferred<void>();
     const listener = vi.fn();

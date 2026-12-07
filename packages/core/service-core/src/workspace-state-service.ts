@@ -35,6 +35,7 @@ const EMPTY_BACKLINK_INDEX_STATE: BacklinkIndexState = {
   byTargetWsPath: EMPTY_BACKLINKS,
 };
 
+const FILE_TREE_LIST_LOADING: FileTreeListState = { status: 'loading' };
 const FILE_TREE_LIST_OK: FileTreeListState = { status: 'ok' };
 
 const EMPTY_NOTE_FILE_STATS: ReadonlyMap<string, FileStat> = new Map();
@@ -42,7 +43,7 @@ const NOTE_STAT_CONCURRENCY = 8;
 const NOTE_STAT_FLUSH_EVERY = 24;
 
 export type FileTreeListState =
-  | { status: 'ok'; error?: undefined }
+  | { status: 'ok' | 'loading'; error?: undefined }
   | {
       status: 'native-fs-directory-not-found';
       error: unknown;
@@ -155,10 +156,8 @@ export class WorkspaceStateService extends BaseService {
   );
 
   /**
-   * Tracks whether the most recent workspace file listing succeeded. On
-   * failure the last known file tree is preserved (see hookMount), so
-   * consumers should use this atom to surface a recoverable error state
-   * instead of treating the preserved tree as fresh.
+   * The first listing is pending until it settles. Refreshes within that
+   * workspace keep its last result and recovery actions visible.
    */
   $fileTreeListState = atom<FileTreeListState>(FILE_TREE_LIST_OK);
 
@@ -394,15 +393,13 @@ export class WorkspaceStateService extends BaseService {
       : undefined;
   });
 
-  /**
-   * This atom is used to check if the current workspace even exists.
-   * Prefer using this over $wsName as it is more robust.
-   */
-  $currentWsName = atom((get) => {
+  /** The registered workspace for the current route. */
+  $currentWorkspace = atom((get) => {
     const wsName = get(this.navigation.$wsName);
-    const workspaces = get(this.$workspaces);
-    return workspaces.find((ws) => ws.name === wsName)?.name;
+    return get(this.$workspaces).find((ws) => ws.name === wsName);
   });
+
+  $currentWsName = atom((get) => get(this.$currentWorkspace)?.name);
 
   resolveAtoms() {
     return {
@@ -433,7 +430,7 @@ export class WorkspaceStateService extends BaseService {
   private handledFileCreateSequence = 0;
   private handledFileRenameSequence = 0;
   private lastKnownWorkspaces = EMPTY_WORKSPACE_ARRAY;
-  private lastListedWsName: string | undefined;
+  private fileTreeWsName: string | undefined;
 
   async hookMount(): Promise<void> {
     this.addCleanup(
@@ -489,10 +486,16 @@ export class WorkspaceStateService extends BaseService {
           get(this.fileSystem.$fileTreeChangeCount);
           const wsName = get(this.$currentWsName);
           const createSequenceAtScanStart = this.handledFileCreateSequence;
-          if (!wsName) {
-            this.lastListedWsName = undefined;
+          // A previous scan is usable during a refresh only in the same workspace.
+          if (this.fileTreeWsName !== wsName) {
+            this.fileTreeWsName = wsName;
             set(this.$rawWsPaths, EMPTY_STRING_ARRAY);
-            set(this.$fileTreeListState, FILE_TREE_LIST_OK);
+            set(
+              this.$fileTreeListState,
+              wsName ? FILE_TREE_LIST_LOADING : FILE_TREE_LIST_OK,
+            );
+          }
+          if (!wsName) {
             return;
           }
           this.fileSystem
@@ -502,7 +505,6 @@ export class WorkspaceStateService extends BaseService {
                 if (abortController.signal.aborted) {
                   return;
                 }
-                this.lastListedWsName = wsName;
                 set(
                   this.$rawWsPaths,
                   this.mergeCreatedWsPathsAfterSequence({
@@ -517,14 +519,6 @@ export class WorkspaceStateService extends BaseService {
               (error: unknown) => {
                 if (abortController.signal.aborted || isAbortError(error)) {
                   return;
-                }
-                // A transient list failure must not make existing notes appear
-                // deleted: keep the last known tree for the same workspace. If
-                // the failure happened while switching workspaces there is no
-                // trustworthy tree to preserve, so clear it instead of showing
-                // another workspace's files.
-                if (this.lastListedWsName !== wsName) {
-                  set(this.$rawWsPaths, EMPTY_STRING_ARRAY);
                 }
                 const appError = isAppError(error)
                   ? getAppErrorCause(error)

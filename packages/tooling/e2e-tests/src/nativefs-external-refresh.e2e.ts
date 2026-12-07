@@ -850,6 +850,7 @@ test('existing empty native folders remain usable across reload and external rem
     browserName !== 'chromium',
     'NativeFS workspaces are Chromium-only',
   );
+  const noteContent = 'A note created inside an existing empty folder';
   await createNativeFsWorkspace(page);
   await page.evaluate(async (workspaceDir) => {
     const root = await navigator.storage.getDirectory();
@@ -859,7 +860,7 @@ test('existing empty native folders remain usable across reload and external rem
     await workspace.getDirectoryHandle('keep-empty', { create: true });
     await workspace.getDirectoryHandle('.hidden', { create: true });
   }, WORKSPACE_DIR);
-  await page.reload();
+  await simulateWindowRefocus(page);
 
   const explorer = page.getByTestId('bangle-file-explorer');
   const keepEmpty = explorer.getByRole('treeitem', { name: /^keep-empty$/ });
@@ -867,9 +868,8 @@ test('existing empty native folders remain usable across reload and external rem
   await expect(
     explorer.getByRole('treeitem', { name: /todo.*inner/ }),
   ).toBeVisible();
-  await expect(
-    explorer.getByRole('treeitem', { name: /^\.hidden$/ }),
-  ).toHaveCount(0);
+  const hiddenFolder = explorer.getByRole('treeitem', { name: /^\.hidden$/ });
+  await expect(hiddenFolder).toHaveCount(0);
   await explorer.getByRole('button', { name: 'Show Notes Only' }).click();
   await expect(keepEmpty).toBeVisible();
 
@@ -891,23 +891,19 @@ test('existing empty native folders remain usable across reload and external rem
   await page.keyboard.press('Enter');
   const editor = getEditorLocator(page, {});
   await expect(editor).toHaveAttribute('contenteditable', 'true');
-  await editor.fill('A note created inside an existing empty folder');
-  await expect
-    .poll(() =>
-      page.evaluate(async (workspaceDir) => {
-        const root = await navigator.storage.getDirectory();
-        const workspace = await root.getDirectoryHandle(workspaceDir);
-        const folder = await workspace.getDirectoryHandle('keep-empty');
-        const file = await folder.getFileHandle('first.md');
-        return (await file.getFile()).text();
-      }, WORKSPACE_DIR),
-    )
-    .toContain('A note created inside an existing empty folder');
+  await editor.fill(noteContent);
+  const readKeepEmptyNote = () =>
+    page.evaluate(async (workspaceDir) => {
+      const root = await navigator.storage.getDirectory();
+      const workspace = await root.getDirectoryHandle(workspaceDir);
+      const folder = await workspace.getDirectoryHandle('keep-empty');
+      const file = await folder.getFileHandle('first.md');
+      return (await file.getFile()).text();
+    }, WORKSPACE_DIR);
+  await expect.poll(readKeepEmptyNote).toBe(noteContent);
 
   await page.reload();
-  await expect(getEditorLocator(page, {})).toContainText(
-    'A note created inside an existing empty folder',
-  );
+  await expect(getEditorLocator(page, {})).toContainText(noteContent);
   // The destination existed empty before the drag; no placeholder note was
   // needed to reveal it or use it as a durable move target.
   const destination = explorer.getByRole('treeitem', { name: /todo.*inner/ });
@@ -932,7 +928,7 @@ test('existing empty native folders remain usable across reload and external rem
         }
       }, WORKSPACE_DIR),
     )
-    .toContain('A note created inside an existing empty folder');
+    .toContain(noteContent);
   await expect
     .poll(() =>
       page.evaluate(async (workspaceDir) => {
@@ -948,10 +944,9 @@ test('existing empty native folders remain usable across reload and external rem
     )
     .toEqual([]);
   await page.reload();
-  await expect(getEditorLocator(page, {})).toContainText(
-    'A note created inside an existing empty folder',
-  );
+  await expect(getEditorLocator(page, {})).toContainText(noteContent);
   await expect(keepEmpty).toBeVisible();
+  await expect(hiddenFolder).toHaveCount(0);
 
   // Move offers the now-empty source folder, as well as the root and all
   // real ancestor folders. It must not offer the current parent as a no-op.
@@ -982,9 +977,8 @@ test('existing empty native folders remain usable across reload and external rem
     `/ws#route=editor&wsPath=${encodeURIComponent(`${WORKSPACE_DIR}:keep-empty/first.md`)}`,
   );
   await page.reload();
-  await expect(getEditorLocator(page, {})).toContainText(
-    'A note created inside an existing empty folder',
-  );
+  await expect.poll(readKeepEmptyNote).toBe(noteContent);
+  await expect(getEditorLocator(page, {})).toContainText(noteContent);
 
   await page.evaluate(async (workspaceDir) => {
     const root = await navigator.storage.getDirectory();

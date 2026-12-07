@@ -262,6 +262,28 @@ describe('wiki-link', () => {
     expect(wikiLinkNodes(inlineCode.view)).toEqual([]);
   });
 
+  it('leaves Tab and Shift-Tab on a focused wiki link to the browser', () => {
+    const { view } = createWikiEditor();
+    typeText(view, '[[Target]]');
+    const link = view.dom.querySelector<HTMLElement>('[role="link"]');
+    if (!link) throw new Error('Expected rendered wiki link');
+
+    link.focus();
+    const before = view.state;
+    for (const shiftKey of [false, true]) {
+      const key = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key: 'Tab',
+        shiftKey,
+      });
+      link.dispatchEvent(key);
+      expect(key.defaultPrevented).toBe(false);
+      expect(view.state.doc).toBe(before.doc);
+      expect(view.state.selection.eq(before.selection)).toBe(true);
+    }
+  });
+
   it('activates exactly once from a focused link and refreshes unresolved decorations', () => {
     const onActivate = vi.fn();
     let resolved = false;

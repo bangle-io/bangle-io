@@ -137,6 +137,22 @@ the assigned ports with `node scripts/dev-ports.js`.
 
 **Check a pull request**
 
+Open pull requests against `main` by default. If an older clone still points
+`origin/HEAD` at the previous default, run `git fetch origin main` followed
+by `git remote set-head origin -a` to refresh it.
+
+Before retargeting a pull request to `main`, compare its published head with
+`main`. Replace `NUMBER` with the pull request number.
+
+```bash
+git fetch origin main
+git fetch origin pull/NUMBER/head
+git diff origin/main...FETCH_HEAD
+```
+
+If the diff includes unrelated changes from the old base, start a branch from
+`main` and apply just the intended changes there.
+
 Follow the [task completion requirements](./AGENTS.md#task-completion-requirements)
 for local lint, affected tests, Knip, and desktop checks. For example, these
 commands target the table behavior when run from the repository root:

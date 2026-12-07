@@ -335,6 +335,9 @@ describe('setupCodeHighlight', () => {
     view.dispatch(insertParagraph);
     view.focus();
 
+    // JSDOM has no layout. Give the embedded control a visible height.
+    const button = getRequiredElement<HTMLButtonElement>(mount, 'button');
+    vi.spyOn(button, 'offsetHeight', 'get').mockReturnValue(24);
     const enterChrome = new KeyboardEvent('keydown', {
       bubbles: true,
       cancelable: true,

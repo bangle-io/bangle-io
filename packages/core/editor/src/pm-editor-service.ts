@@ -505,23 +505,37 @@ export class PmEditorService
     };
     this.editors.set(domNode, pending);
     try {
-      let content: string | undefined | typeof UNSTABLE_FILE = failed
-        ? UNSTABLE_FILE
-        : await this.dependencies.fileSystem.readFileAsText(wsPath, {
-            signal: this.abortSignal,
-          });
-      // An invalidated opening snapshot must never become an editable document:
-      // its first keystroke could save stale content over the newer file.
-      for (let pass = 0; ; pass++) {
+      let content: string | undefined | typeof UNSTABLE_FILE = UNSTABLE_FILE;
+      // Pass zero reads a newly opened file. Reopening a failed note starts
+      // with confirmation, since the file may still be in the middle of a write.
+      for (let pass = failed ? 1 : 0; ; pass++) {
         if (this.editors.get(domNode) !== pending) return;
+
+        // A remount can outlive a failed write, or another view can queue an
+        // edit during a read. The queued document wins, even when it is empty.
+        const draft = this.saveQueue.getUnsavedMarkdown(wsPath);
+        if (draft !== undefined) {
+          content = draft;
+          break;
+        }
         if (!pending.readInvalidated && content !== UNSTABLE_FILE) break;
-        if (pass === MAX_RECONCILE_PASSES) {
+        if (pass > MAX_RECONCILE_PASSES) {
           throw new UnstableNoteError(
             `File kept changing while opening: ${wsPath}`,
           );
         }
         pending.readInvalidated = false;
-        content = await this.externalContentSync.readStableFile(wsPath);
+        try {
+          content =
+            pass === 0
+              ? await this.dependencies.fileSystem.readFileAsText(wsPath, {
+                  signal: this.abortSignal,
+                })
+              : await this.externalContentSync.readStableFile(wsPath);
+        } catch (error) {
+          if (this.saveQueue.getUnsavedMarkdown(wsPath) === undefined)
+            throw error;
+        }
       }
       if (content === undefined) {
         if (failed?.error instanceof MissingNoteError) {
@@ -944,6 +958,10 @@ export class PmEditorService
 
   subscribeToSaveStatus(listener: () => void, wsPath?: string): () => void {
     return this.saveQueue.subscribe(listener, wsPath);
+  }
+
+  getFailedSavePaths(): readonly string[] {
+    return this.saveQueue.getFailedSavePaths();
   }
 
   retryFailedSave(wsPath?: string): boolean {

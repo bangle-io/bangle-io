@@ -111,16 +111,23 @@ async function main(logger: Logger) {
     root.unmount();
   });
 
+  const reloadUi = () => {
+    if (abortController.signal.aborted) return;
+    logger.info('-------------Reloading UI-------------');
+    abortController.abort();
+    queueMicrotask(() => {
+      void main(logger).catch((error) => handleStartupFailure(error, logger));
+    });
+  };
+
   rootEmitter.on(
     'event::app:reload-ui',
-    () => {
-      logger.info('-------------Reloading UI-------------');
-      abortController.abort();
-      queueMicrotask(() => {
-        void main(logger).catch((error) => {
-          handleStartupFailure(error, logger);
-        });
-      });
+    ({ afterPendingSaves }) => {
+      if (afterPendingSaves) {
+        void editorSaveCoordinator.waitForActiveWrites().then(reloadUi);
+        return;
+      }
+      reloadUi();
     },
     abortController.signal,
   );

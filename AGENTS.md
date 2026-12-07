@@ -32,6 +32,17 @@
   documented paths and commands instead.
 - Never hide a failing check. Distinguish failures introduced by the change
   from existing failures and report the exact command and error.
+- Include `## Verification` in every PR body. State what you tried, what you
+  observed, and any gap. For fixes, compare the same scenario on base and head
+  when possible.
+  - For UI changes, attach labeled before/after screenshots using sample data. Add
+    a short recording when the interaction or timing matters.
+  - For changes to saved content, show the stored Markdown and what reopened after reload.
+    For data-loss fixes, verify the active file’s exact contents.
+  - Show focused output for nonvisual changes, comparable measurements for
+    performance claims, or the path or command checked for docs.
+- Read back the published evidence, open its links, and refresh it when the
+  demonstrated behavior changes.
 
 ## Project Snapshot
 

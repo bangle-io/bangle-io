@@ -347,9 +347,20 @@ export async function clearEditor(page: Page, options: { editorId?: string }) {
 
 export async function createBrowserWorkspaceAndNote(
   page: Page,
+  {
+    workspaceName,
+    noteName,
+    startUrl,
+  }: { workspaceName: string; noteName: string; startUrl?: string },
+) {
+  await createBrowserWorkspace(page, { workspaceName, startUrl });
+  await createNoteFromWorkspaceHome(page, { workspaceName, noteName });
+}
+
+export async function createNoteFromWorkspaceHome(
+  page: Page,
   { workspaceName, noteName }: { workspaceName: string; noteName: string },
 ) {
-  await createBrowserWorkspace(page, { workspaceName });
   await page.getByRole('button', { name: 'New Note' }).click();
   await page.getByLabel('Note name').fill(noteName);
   await page.getByRole('button', { name: 'Create' }).click();
@@ -514,9 +525,12 @@ export async function readSeededBrowserNote(
 
 export async function createBrowserWorkspace(
   page: Page,
-  { workspaceName }: { workspaceName: string },
+  {
+    workspaceName,
+    startUrl = '/',
+  }: { workspaceName: string; startUrl?: string },
 ) {
-  await page.goto('/');
+  await page.goto(startUrl);
   // The responsive sidebar opens as a modal sheet on touch-sized viewports.
   // Close it so the welcome-page workflow remains user-observable.
   if (await page.getByRole('dialog').isVisible()) {

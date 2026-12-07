@@ -60,7 +60,7 @@ describe('PageWsHome', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows empty state if no notes', async () => {
+  it('shows an empty workspace only after the file list succeeds on retry', async () => {
     const testRender = renderWithServices();
     const services = await testRender.autoMountServices();
     await act(async () => {
@@ -71,19 +71,21 @@ describe('PageWsHome', () => {
       });
     });
 
+    vi.spyOn(services.fileSystem, 'listWorkspaceEntries').mockRejectedValueOnce(
+      new Error('Could not read directory'),
+    );
     testRender.mountComponent({ ui: <PageWsHome /> });
 
     act(() => {
       services.navigation.goWorkspace('myWorkspace');
     });
 
-    await vi.waitFor(() => {
-      expect(
-        services.workspaceState.resolveAtoms().currentWsName,
-      ).toBeDefined();
-    });
-
-    expect(screen.getByText(/no notes found/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText('Could not load the workspace files.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/no notes found/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/no notes found/i)).toBeVisible();
   });
 
   it('lists every note ordered by modification recency', async () => {

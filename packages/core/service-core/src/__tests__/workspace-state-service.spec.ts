@@ -768,7 +768,7 @@ describe('WorkspaceStateService file tree updates', () => {
     ).toEqual(pathsBeforeFailure);
   });
 
-  it('does not leak a previous workspace tree when listing the next workspace fails', async () => {
+  it('does not leak a previous workspace tree while listing the next workspace or after failure', async () => {
     const { services, store } = await setupWorkspaceStateService({
       controller,
     });
@@ -779,18 +779,31 @@ describe('WorkspaceStateService file tree updates', () => {
       metadata: {},
     });
 
+    const blockedScan = createDeferred<string[]>();
     const originalListWorkspaceFiles =
       services.fileSystem.listWorkspaceEntries.bind(services.fileSystem);
     vi.spyOn(services.fileSystem, 'listWorkspaceEntries').mockImplementation(
       async (wsName, abortSignal) => {
         if (wsName === otherWsName) {
-          throw new Error('forced list failure while switching workspaces');
+          return blockedScan.promise;
         }
         return originalListWorkspaceFiles(wsName, abortSignal);
       },
     );
 
     services.navigation.goWorkspace(otherWsName);
+    await vi.waitFor(() => {
+      expect(store.get(services.workspaceState.$currentWsName)).toBe(
+        otherWsName,
+      );
+      expect(store.get(services.workspaceState.$fileTreeListState).status).toBe(
+        'loading',
+      );
+      expect(services.workspaceState.resolveAtoms().wsPaths).toEqual([]);
+    });
+    blockedScan.reject(
+      new Error('forced list failure while switching workspaces'),
+    );
 
     await vi.waitUntil(() => {
       return (
@@ -830,10 +843,27 @@ describe('WorkspaceStateService file tree updates', () => {
       });
     });
 
+    const blockedScan = createDeferred<string[]>();
+    const retry = vi
+      .spyOn(services.fileSystem, 'listWorkspaceEntries')
+      .mockReturnValueOnce(blockedScan.promise);
+    retry.mockClear();
+    services.fileSystem.refreshFileTree();
+    await vi.waitUntil(() => retry.mock.calls.length > 0);
+    expect(store.get(services.workspaceState.$fileTreeListState).status).toBe(
+      'native-fs-directory-not-found',
+    );
+
     // A missing folder is a recovery state, never an empty-workspace success.
     expect(
       services.workspaceState.resolveAtoms().wsPaths.map((path) => path.wsPath),
     ).not.toEqual([]);
+    blockedScan.resolve([]);
+    await vi.waitFor(() => {
+      expect(store.get(services.workspaceState.$fileTreeListState).status).toBe(
+        'ok',
+      );
+    });
   });
 
   it('does not expose ignored Markdown files returned by storage scans', async () => {

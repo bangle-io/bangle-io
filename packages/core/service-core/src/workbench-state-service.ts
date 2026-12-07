@@ -230,8 +230,9 @@ export class WorkbenchStateService extends BaseService {
     this.store.set(this.$omniSearchInput, '>');
   }
 
-  public reloadUi() {
+  public reloadUi(options?: { afterPendingSaves: true }) {
     this.config.emitter.emit('event::app:reload-ui', {
+      ...options,
       sender: getEventSenderMetadata({ tag: this.name }),
     });
   }

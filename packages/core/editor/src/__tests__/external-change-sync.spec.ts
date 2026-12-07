@@ -166,6 +166,49 @@ describe('editor refresh on external file changes', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it.each(['stale', 'failed'])(
+    'opens the queued draft when another view edits during a %s disk read',
+    async (outcome) => {
+      const { services, domNode } = await setupEditorWithNote(
+        'the original note body',
+      );
+      const read = createDeferred<void>();
+      vi.spyOn(services.fileSystem, 'readFileAsText').mockImplementationOnce(
+        async () => {
+          await read.promise;
+          if (outcome === 'failed') throw new Error('Folder unavailable');
+          return 'stale disk content';
+        },
+      );
+      const second = document.createElement('div');
+      document.body.append(second);
+      cleanupDomNodes.push(second);
+      const engine = services.editorEngine;
+      engine.mountEditor({
+        domNode: second,
+        wsPath: NOTE_WS_PATH,
+        name: 'second-editor',
+        focus: false,
+      });
+      vi.spyOn(services.fileSystem, 'writeFile').mockRejectedValueOnce(
+        new Error('Folder unavailable'),
+      );
+      expect(engine.insertMarkdownAtSelection('local edit')).toBe(true);
+      await vi.waitFor(() =>
+        expect(engine.getFailedSavePaths()).toContain(NOTE_WS_PATH),
+      );
+      read.resolve();
+      await vi.waitFor(() =>
+        expect(editorText(second)).toBe(editorText(domNode)),
+      );
+      expect(editorText(second)).toContain('local edit');
+      expect(engine.retryFailedSave(NOTE_WS_PATH)).toBe(true);
+      await vi.waitFor(() =>
+        expect(engine.hasPendingOrFailedSave(NOTE_WS_PATH)).toBe(false),
+      );
+    },
+  );
+
   it.each(['stale bytes', undefined])(
     'ignores an obsolete read after remount on the same node (%s)',
     async (oldContent) => {
