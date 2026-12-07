@@ -724,6 +724,8 @@ export const t = {
       switchWorkspaceButton: 'Switch Workspace',
     },
     pageWsHome: {
+      loadingFiles: 'Loading workspace files…',
+      listFailed: 'Could not load the workspace files.',
       noNotesMessage: 'No notes found in this workspace.',
       newNoteButton: 'New Note',
       switchWorkspaceButton: 'Switch Workspace',

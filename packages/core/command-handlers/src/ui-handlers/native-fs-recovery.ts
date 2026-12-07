@@ -58,9 +58,9 @@ export const nativeFsRecoveryHandlers = [
         rootDirHandle,
       }));
 
-      // Recreate the service graph so every Native FS handle cache observes
-      // the newly stored directory before any reads or writes resume.
-      workbenchState.reloadUi();
+      // Settle active writes against their original handle. Retained drafts
+      // can then be retried through the newly selected folder.
+      workbenchState.reloadUi({ afterPendingSaves: true });
     },
   ),
   c(

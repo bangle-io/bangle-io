@@ -443,7 +443,11 @@ export class PmEditorService
     wsPath: string;
   }): Promise<void> {
     try {
-      const content = await this.dependencies.fileSystem.readFileAsText(wsPath);
+      // A remount can outlive a failed write, including when the original
+      // folder is gone. The queued Markdown is the user's latest document.
+      const content =
+        this.saveQueue.getUnsavedMarkdown(wsPath) ??
+        (await this.dependencies.fileSystem.readFileAsText(wsPath));
       const editorEntry = this.editors.get(domNode);
       if (!editorEntry || 'editorView' in editorEntry) {
         // Editor was unmounted or already initialized, don't create new editorView
@@ -865,6 +869,10 @@ export class PmEditorService
 
   subscribeToSaveStatus(listener: () => void, wsPath?: string): () => void {
     return this.saveQueue.subscribe(listener, wsPath);
+  }
+
+  getFailedSavePaths(): readonly string[] {
+    return this.saveQueue.getFailedSavePaths();
   }
 
   retryFailedSave(wsPath?: string): boolean {

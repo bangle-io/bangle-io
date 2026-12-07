@@ -44,6 +44,8 @@ export type EditorSaveCoordinator = {
   currentSession?: EditorSaveSession;
   entries: Map<string, SaveEntry>;
   hasPendingOrFailedSave(wsPath?: string): boolean;
+  /** Wait for running writers to settle. Failed documents remain available for retry. */
+  waitForActiveWrites(): Promise<void>;
   lastHasPendingOrFailed: boolean;
   subscriptions: Set<SaveStatusSubscription>;
   successfulSaveListeners: Set<() => void>;
@@ -73,6 +75,15 @@ export function createEditorSaveCoordinator(): EditorSaveCoordinator {
       }
       return false;
     },
+    async waitForActiveWrites() {
+      for (;;) {
+        const writes = Array.from(entries.values()).flatMap((entry) =>
+          entry.flushPromise ? [entry.flushPromise] : [],
+        );
+        if (writes.length === 0) return;
+        await Promise.allSettled(writes);
+      }
+    },
     lastHasPendingOrFailed: false,
     subscriptions: new Set(),
   };
@@ -97,6 +108,22 @@ export class EditorSaveQueue {
     if (!entry.active) {
       this.startFlush(entry);
     }
+  }
+
+  /** The newest local document, including an intentionally empty draft. */
+  getUnsavedMarkdown(wsPath: string): string | undefined {
+    const entry = this.coordinator.entries.get(wsPath);
+    return (
+      entry?.pendingTask?.doc ??
+      entry?.failedTask?.doc ??
+      entry?.activeTask?.doc
+    );
+  }
+
+  getFailedSavePaths(): string[] {
+    return Array.from(this.coordinator.entries.values())
+      .filter((entry) => entry.status.status === 'failed')
+      .map((entry) => entry.wsPath);
   }
 
   getStatus(wsPath: string): EditorSaveStatus {
@@ -213,6 +240,7 @@ export class EditorSaveQueue {
   private async flush(entry: SaveEntry): Promise<void> {
     while (entry.pendingTask !== undefined) {
       const task = entry.pendingTask;
+      entry.activeTask = task;
       entry.pendingTask = undefined;
       const blockingFlush = entry.blockingFlush;
       entry.blockingFlush = undefined;
@@ -224,7 +252,6 @@ export class EditorSaveQueue {
       }
 
       const writeWsPath = entry.wsPath;
-      entry.activeTask = task;
 
       try {
         const session = this.coordinator.currentSession;

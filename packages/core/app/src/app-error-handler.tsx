@@ -65,6 +65,22 @@ export function AppErrorHandler({ rootEmitter }: { rootEmitter: RootEmitter }) {
       });
     };
 
+    const showFailedSave = (wsPath: string) => {
+      const toastId = `editor-save-failed:${wsPath}`;
+      toast.error(t.app.toasts.saveFailed, {
+        id: toastId,
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: t.app.toasts.retrySave,
+          onClick: () => {
+            if (coreServices.editorEngine.retryFailedSave(wsPath)) {
+              toast.dismiss(toastId);
+            }
+          },
+        },
+      });
+    };
+
     const handleAppLikeError = (error: Error) => {
       return handleAppError(error, (appError, error) => {
         if (shouldReportAppError(appError)) {
@@ -75,23 +91,7 @@ export function AppErrorHandler({ rootEmitter }: { rootEmitter: RootEmitter }) {
 
         switch (appError.name) {
           case 'error::editor:save-failed': {
-            const toastId = `editor-save-failed:${appError.payload.wsPath}`;
-            toast.error(t.app.toasts.saveFailed, {
-              id: toastId,
-              duration: Number.POSITIVE_INFINITY,
-              action: {
-                label: t.app.toasts.retrySave,
-                onClick: () => {
-                  if (
-                    coreServices.editorEngine.retryFailedSave(
-                      appError.payload.wsPath,
-                    )
-                  ) {
-                    toast.dismiss(toastId);
-                  }
-                },
-              },
-            });
+            showFailedSave(appError.payload.wsPath);
             return;
           }
 
@@ -157,6 +157,11 @@ export function AppErrorHandler({ rootEmitter }: { rootEmitter: RootEmitter }) {
       },
       controller.signal,
     );
+
+    // A UI reload rebuilds the toaster while the save queue retains drafts.
+    for (const wsPath of coreServices.editorEngine.getFailedSavePaths()) {
+      showFailedSave(wsPath);
+    }
 
     return () => {
       controller.abort();

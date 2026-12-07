@@ -24,6 +24,8 @@ export type RootEvents =
   | {
       event: 'event::app:reload-ui';
       payload: {
+        /** Let in-flight writes settle on their original handles before remounting. */
+        afterPendingSaves?: true;
         sender: EventSenderMetadata;
       };
     }
