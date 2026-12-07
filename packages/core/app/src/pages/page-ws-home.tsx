@@ -1,4 +1,6 @@
+import { WORKSPACE_STORAGE_TYPE } from '@bangle.io/constants';
 import { useCoreServices } from '@bangle.io/context';
+import type { WorkspaceInfo } from '@bangle.io/types';
 import { Button, FunMissing } from '@bangle.io/ui-components';
 import { useAtomValue } from 'jotai';
 import React from 'react';
@@ -20,9 +22,7 @@ import { PageContentContainer } from '../layout/main-content-container';
  */
 export function PageWsHome() {
   const coreServices = useCoreServices();
-  const currentWsName = useAtomValue(
-    coreServices.workspaceState.$currentWsName,
-  );
+  const workspace = useAtomValue(coreServices.workspaceState.$currentWorkspace);
   const notes = useNotesTableData();
 
   const onNewNote = () =>
@@ -42,13 +42,13 @@ export function PageWsHome() {
     <>
       <AppHeader />
       <PageContentContainer testId="page-ws-home">
-        {currentWsName ? (
+        {workspace ? (
           notes.length > 0 ? (
             <ContentSection hasPadding>
               <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="wrap-anywhere min-w-0 font-semibold text-2xl tracking-tight">
-                    {currentWsName}
+                    {workspace.name}
                   </h2>
                   <div className="flex shrink-0 items-center gap-2">
                     <Button variant="outline" onClick={onSwitchWorkspace}>
@@ -63,25 +63,11 @@ export function PageWsHome() {
               </div>
             </ContentSection>
           ) : (
-            <ContentSection hasPadding>
-              <PageHeader title={`${currentWsName}`} />
-              <div className="py-4 text-center text-muted-foreground text-sm">
-                {t.app.pageWsHome.noNotesMessage}
-              </div>
-              <Actions
-                actions={[
-                  {
-                    label: t.app.pageWsHome.newNoteButton,
-                    onClick: onNewNote,
-                  },
-                  {
-                    label: t.app.pageWsHome.switchWorkspaceButton,
-                    variant: 'outline',
-                    onClick: onSwitchWorkspace,
-                  },
-                ]}
-              />
-            </ContentSection>
+            <WorkspaceListingNotice
+              workspace={workspace}
+              onNewNote={onNewNote}
+              onSwitchWorkspace={onSwitchWorkspace}
+            />
           )
         ) : (
           <ContentSection hasPadding>
@@ -114,6 +100,69 @@ export function PageWsHome() {
         )}
       </PageContentContainer>
     </>
+  );
+}
+
+function WorkspaceListingNotice({
+  workspace,
+  onNewNote,
+  onSwitchWorkspace,
+}: {
+  workspace: WorkspaceInfo;
+  onNewNote: () => void;
+  onSwitchWorkspace: () => void;
+}) {
+  const { workspaceState, commandDispatcher } = useCoreServices();
+  const { status } = useAtomValue(workspaceState.$fileTreeListState);
+  const actions: React.ComponentProps<typeof Actions>['actions'] = [];
+  let message: string;
+  if (status === 'ok') {
+    message = t.app.pageWsHome.noNotesMessage;
+    actions.push({ label: t.app.pageWsHome.newNoteButton, onClick: onNewNote });
+  } else {
+    message =
+      status === 'loading'
+        ? t.app.pageWsHome.loadingFiles
+        : t.app.pageWsHome.listFailed;
+    if (status === 'error') {
+      actions.push({
+        label: t.app.components.appSidebar.fileTreeErrorRetry,
+        onClick: () =>
+          commandDispatcher.dispatch(
+            'command::ws:refresh-file-tree',
+            null,
+            'ui',
+          ),
+      });
+    }
+    if (workspace.type === WORKSPACE_STORAGE_TYPE.NativeFS) {
+      actions.push({
+        label: t.app.pageNativeFsRecovery.locateFolderButton,
+        onClick: () =>
+          commandDispatcher.dispatch(
+            'command::ui:reconnect-native-fs-workspace',
+            { wsName: workspace.name },
+            'ui',
+          ),
+      });
+    }
+  }
+  actions.push({
+    label: t.app.pageWsHome.switchWorkspaceButton,
+    variant: 'outline',
+    onClick: onSwitchWorkspace,
+  });
+  return (
+    <ContentSection hasPadding>
+      <PageHeader title={workspace.name} />
+      <div
+        role="status"
+        className="py-4 text-center text-muted-foreground text-sm"
+      >
+        {message}
+      </div>
+      <Actions actions={actions} />
+    </ContentSection>
   );
 }
 

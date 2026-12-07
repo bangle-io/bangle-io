@@ -1,15 +1,32 @@
-import { expect, test } from '@playwright/test';
-import { expectNoPageHorizontalOverflow } from './common';
+import { expect, type Page, test } from '@playwright/test';
+import { expectNoPageHorizontalOverflow, getEditorLocator } from './common';
 
 const WORKSPACE_NAME = 'recovery-workspace';
 const MISSING_PARENT = 'native-recovery-missing-parent';
 const REPLACEMENT_PARENT = 'native-recovery-replacement-parent';
 
-test('recovers a missing Native FS workspace without presenting it as empty', async ({
-  page,
-}) => {
+async function openWorkspaceWithUnavailableFolder(
+  page: Page,
+  failure: 'missing' | 'permission-pending',
+) {
   await page.addInitScript(
-    ({ replacementParent, workspaceName }) => {
+    ({ failure, missingParent, replacementParent, workspaceName }) => {
+      if (failure === 'permission-pending') {
+        Object.defineProperty(
+          FileSystemDirectoryHandle.prototype,
+          'queryPermission',
+          {
+            async value(this: FileSystemDirectoryHandle) {
+              const root = await navigator.storage.getDirectory();
+              const parent = await root.getDirectoryHandle(missingParent);
+              const stalled = await parent.getDirectoryHandle(workspaceName);
+              if (await this.isSameEntry(stalled)) return new Promise(() => {});
+              return 'granted';
+            },
+          },
+        );
+      }
+
       window.showDirectoryPicker = async () => {
         const root = await navigator.storage.getDirectory();
         const parent = await root.getDirectoryHandle(replacementParent);
@@ -17,6 +34,8 @@ test('recovers a missing Native FS workspace without presenting it as empty', as
       };
     },
     {
+      failure,
+      missingParent: MISSING_PARENT,
       replacementParent: REPLACEMENT_PARENT,
       workspaceName: WORKSPACE_NAME,
     },
@@ -24,7 +43,12 @@ test('recovers a missing Native FS workspace without presenting it as empty', as
 
   await page.goto('/');
   await page.evaluate(
-    async ({ missingParentName, replacementParentName, workspaceName }) => {
+    async ({
+      failure,
+      missingParentName,
+      replacementParentName,
+      workspaceName,
+    }) => {
       const root = await navigator.storage.getDirectory();
       for (const parentName of [missingParentName, replacementParentName]) {
         await root.removeEntry(parentName, { recursive: true }).catch(() => {});
@@ -80,9 +104,11 @@ test('recovers a missing Native FS workspace without presenting it as empty', as
 
       // The stored handle remains cloneable but reading it now raises the same
       // NotFoundError as a moved/deleted local directory.
-      await root.removeEntry(missingParentName, { recursive: true });
+      if (failure === 'missing')
+        await root.removeEntry(missingParentName, { recursive: true });
     },
     {
+      failure,
       missingParentName: MISSING_PARENT,
       replacementParentName: REPLACEMENT_PARENT,
       workspaceName: WORKSPACE_NAME,
@@ -92,7 +118,12 @@ test('recovers a missing Native FS workspace without presenting it as empty', as
   await page.goto(
     `/ws#route=ws-home&wsName=${encodeURIComponent(WORKSPACE_NAME)}`,
   );
+}
 
+test('recovers a missing Native FS workspace without presenting it as empty', async ({
+  page,
+}) => {
+  await openWorkspaceWithUnavailableFolder(page, 'missing');
   const recovery = page.getByTestId('page-native-fs-recovery');
   await expect(recovery).toBeVisible();
   await expect(
@@ -123,4 +154,24 @@ test('recovers a missing Native FS workspace without presenting it as empty', as
   await expect(
     page.getByRole('heading', { name: WORKSPACE_NAME }),
   ).toBeVisible();
+});
+
+test('can reconnect when Chrome never answers the saved folder permission check', async ({
+  page,
+}) => {
+  await openWorkspaceWithUnavailableFolder(page, 'permission-pending');
+  const home = page.getByTestId('page-ws-home');
+  await expect(
+    home.getByRole('heading', { name: WORKSPACE_NAME }),
+  ).toBeVisible();
+  await expect(home.getByText('No notes found in this workspace.')).toHaveCount(
+    0,
+  );
+  await expect(home.getByRole('status')).toHaveText('Loading workspace files…');
+  await home.getByRole('button', { name: 'Locate Folder' }).click();
+  await home.getByRole('link', { name: 'welcome', exact: true }).click();
+  await page.reload();
+  await expect(getEditorLocator(page, {})).toContainText(
+    'Reconnected workspace',
+  );
 });

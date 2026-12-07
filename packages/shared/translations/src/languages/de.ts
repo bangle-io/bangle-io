@@ -617,6 +617,9 @@ export const t = {
       switchWorkspaceButton: 'Arbeitsbereich wechseln',
     },
     pageWsHome: {
+      loadingFiles: 'Dateien des Arbeitsbereichs werden geladen…',
+      listFailed:
+        'Die Dateien des Arbeitsbereichs konnten nicht geladen werden.',
       noNotesMessage: 'Keine Notizen in diesem Arbeitsbereich gefunden.',
       newNoteButton: 'Neue Notiz',
       switchWorkspaceButton: 'Arbeitsbereich wechseln',
