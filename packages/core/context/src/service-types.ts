@@ -86,6 +86,8 @@ export type EditorEngineContract = BaseService & {
     name: string;
     focus?: boolean;
   }) => () => void;
+  /** Paths with retained drafts that need a user-initiated retry. */
+  getFailedSavePaths(): readonly string[];
   /** Retries one failed save, or every failed save when no path is given. */
   retryFailedSave: (wsPath?: string) => boolean;
   subscribeToSaveStatus: (listener: () => void, wsPath?: string) => () => void;

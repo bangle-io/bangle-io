@@ -9,9 +9,22 @@ const WORKSPACE_NAME = 'recovery-workspace';
 const MISSING_PARENT = 'native-recovery-missing-parent';
 const REPLACEMENT_PARENT = 'native-recovery-replacement-parent';
 
+function readWelcomeFile(page: Page, parentName: string) {
+  return page.evaluate(
+    async ({ parentName, workspaceName }) => {
+      const root = await navigator.storage.getDirectory();
+      const parent = await root.getDirectoryHandle(parentName);
+      const dir = await parent.getDirectoryHandle(workspaceName);
+      const file = await dir.getFileHandle('welcome.md');
+      return (await file.getFile()).text();
+    },
+    { parentName, workspaceName: WORKSPACE_NAME },
+  );
+}
+
 async function openWorkspaceWithUnavailableFolder(
   page: Page,
-  failure: 'missing' | 'permission-pending',
+  failure: 'missing' | 'permission-pending' | 'moved-during-edit',
 ) {
   await page.addInitScript(
     ({ failure, missingParent, replacementParent, workspaceName }) => {
@@ -37,7 +50,7 @@ async function openWorkspaceWithUnavailableFolder(
         const root = await navigator.storage.getDirectory();
         sessionStorage.setItem('folder-reselected', 'yes');
         const parent = await root.getDirectoryHandle(
-          failure === 'missing' ? replacementParent : missingParent,
+          failure === 'permission-pending' ? missingParent : replacementParent,
         );
         return parent.getDirectoryHandle(workspaceName);
       };
@@ -79,14 +92,12 @@ async function openWorkspaceWithUnavailableFolder(
         workspaceName,
         { create: true },
       );
-      const selectedHandle =
-        failure === 'missing' ? replacementHandle : missingHandle;
-      const welcomeHandle = await selectedHandle.getFileHandle('welcome.md', {
-        create: true,
-      });
-      const writable = await welcomeHandle.createWritable();
-      await writable.write('# Reconnected workspace\n');
-      await writable.close();
+      for (const dir of [missingHandle, replacementHandle]) {
+        const file = await dir.getFileHandle('welcome.md', { create: true });
+        const writable = await file.createWritable();
+        await writable.write('# Reconnected workspace\n');
+        await writable.close();
+      }
 
       const request = indexedDB.open('bangle-io-db');
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -186,7 +197,7 @@ test('can reconnect when Chrome never answers the saved folder permission check'
   );
 });
 
-test('reconnecting a folder lets another tab finish its unsaved edit before reloading', async ({
+test('reconnecting a folder restores the unsaved edit in another tab', async ({
   page,
   context,
 }) => {
@@ -220,34 +231,73 @@ test('reconnecting a folder lets another tab finish its unsaved edit before relo
   await expect(
     editing.getByRole('button', { name: 'Retry save' }),
   ).toBeVisible();
-  // The old DOM node disappearing after the save proves this tab actually
-  // processed the reconnect. A missed broadcast would otherwise also pass.
+  // Verify this tab remounted before entering any more text.
   const originalEditor = await editor.elementHandle();
   await locate.click();
   await expect(
     home.getByRole('link', { name: 'welcome', exact: true }),
   ).toBeVisible();
+  await expect
+    .poll(() => originalEditor.evaluate((node) => node.isConnected))
+    .toBe(false);
   await expect(heading).toHaveText('Reconnected workspace with a draft');
   await collapseEditorSelectionAfterText(editing, 'with a draft');
   await editing.keyboard.insertText(' and more');
 
   const expectedHeading = 'Reconnected workspace with a draft and more';
-  await expect
-    .poll(() => originalEditor.evaluate((node) => node.isConnected))
-    .toBe(false);
   await expect(heading).toHaveText(expectedHeading);
-  const diskMarkdown = () =>
-    editing.evaluate(
-      async ({ parentName, workspaceName }) => {
-        const root = await navigator.storage.getDirectory();
-        const parent = await root.getDirectoryHandle(parentName);
-        const dir = await parent.getDirectoryHandle(workspaceName);
-        return (await (await dir.getFileHandle('welcome.md')).getFile()).text();
-      },
-      { parentName: MISSING_PARENT, workspaceName: WORKSPACE_NAME },
-    );
-  expect(await diskMarkdown()).toBe('# ' + expectedHeading);
+  const diskMarkdown = () => readWelcomeFile(editing, MISSING_PARENT);
+  await expect.poll(diskMarkdown).toBe(`# ${expectedHeading}`);
   await editing.reload();
   await expect(heading).toHaveText(expectedHeading);
-  expect(await diskMarkdown()).toBe('# ' + expectedHeading);
+  expect(await diskMarkdown()).toBe(`# ${expectedHeading}`);
+});
+
+test('retries a failed draft through the selected folder after its original handle stops working', async ({
+  page,
+}) => {
+  await openWorkspaceWithUnavailableFolder(page, 'moved-during-edit');
+  await page
+    .getByTestId('page-ws-home')
+    .getByRole('link', { name: 'welcome', exact: true })
+    .click();
+  const editor = getEditorLocator(page, {});
+  await expect(editor.getByRole('heading')).toHaveText('Reconnected workspace');
+  await collapseEditorSelectionAfterText(page, 'Reconnected workspace');
+  await page.evaluate(async (name) => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry(name, { recursive: true });
+  }, MISSING_PARENT);
+  await page.keyboard.insertText(' with my draft');
+  await expect(page.getByRole('button', { name: 'Retry save' })).toBeVisible();
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page
+    .getByTestId('page-native-fs-recovery')
+    .getByRole('button', { name: 'Locate Folder' })
+    .click();
+  await expect(editor.getByRole('heading')).toHaveText(
+    'Reconnected workspace with my draft',
+  );
+  const readSelectedFile = () => readWelcomeFile(page, REPLACEMENT_PARENT);
+  expect(await readSelectedFile()).toBe('# Reconnected workspace\n');
+  await page.getByRole('button', { name: 'Retry save' }).click();
+  const expected = '# Reconnected workspace with my draft';
+  await expect.poll(readSelectedFile).toBe(expected);
+  await page.reload();
+  await expect(editor.getByRole('heading')).toHaveText(
+    'Reconnected workspace with my draft',
+  );
+  expect(await readSelectedFile()).toBe(expected);
 });

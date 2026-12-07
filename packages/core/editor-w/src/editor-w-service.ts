@@ -151,6 +151,10 @@ export class EditorWService
     return false;
   }
 
+  getFailedSavePaths(): readonly string[] {
+    return [];
+  }
+
   retryFailedSave(_wsPath?: string): boolean {
     return false;
   }

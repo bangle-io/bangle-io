@@ -107,13 +107,12 @@ async function main(logger: Logger) {
     (window as any).services = services;
   }
 
-  let stopWaitingForSaves: (() => void) | undefined;
   abortController.signal.addEventListener('abort', () => {
-    stopWaitingForSaves?.();
     root.unmount();
   });
 
   const reloadUi = () => {
+    if (abortController.signal.aborted) return;
     logger.info('-------------Reloading UI-------------');
     abortController.abort();
     queueMicrotask(() => {
@@ -121,14 +120,11 @@ async function main(logger: Logger) {
     });
   };
 
-  const { editorEngine } = services.core;
   rootEmitter.on(
     'event::app:reload-ui',
     ({ afterPendingSaves }) => {
-      if (afterPendingSaves && editorEngine.hasPendingOrFailedSave()) {
-        stopWaitingForSaves ??= editorEngine.subscribeToSaveStatus(() => {
-          if (!editorEngine.hasPendingOrFailedSave()) reloadUi();
-        });
+      if (afterPendingSaves) {
+        void editorSaveCoordinator.waitForActiveWrites().then(reloadUi);
         return;
       }
       reloadUi();

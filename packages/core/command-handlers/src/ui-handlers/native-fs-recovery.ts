@@ -58,8 +58,8 @@ export const nativeFsRecoveryHandlers = [
         rootDirHandle,
       }));
 
-      // Each tab must finish its existing writes to their original folder
-      // before it discards the editor and adopts the selected handle.
+      // Settle active writes against their original handle. Retained drafts
+      // can then be retried through the newly selected folder.
       workbenchState.reloadUi({ afterPendingSaves: true });
     },
   ),
