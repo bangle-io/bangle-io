@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import {
+  collapseEditorSelectionAfterText,
   createBrowserWorkspaceAndNote,
   getEditorLocator,
   readStoredMarkdown,
+  seedBrowserWorkspaceAndNote,
   waitForEditorFocus,
 } from './common';
 
@@ -22,9 +24,91 @@ type DebugServices = {
 
 type DebugWindow = Window &
   typeof globalThis & {
+    failPendingWrite?: () => void;
     previousBangleServices?: DebugServices;
     services: DebugServices;
   };
+
+test('protects a pending edit on navigation and saves its exact Markdown on retry', async ({
+  page,
+}) => {
+  const initialMarkdown = '# Meeting notes\n\nDecision';
+  const appendedText = ' recorded after review.';
+  const editedParagraph = `Decision${appendedText}`;
+  const expectedMarkdown = initialMarkdown + appendedText;
+  const { workspaceName, noteName, wsPath } = await seedBrowserWorkspaceAndNote(
+    page,
+    {
+      workspaceName: 'editor-save-recovery',
+      noteName: 'minutes',
+      initialMarkdown,
+    },
+  );
+  const editor = getEditorLocator(page, {});
+  const paragraph = editor.locator('p');
+  const storedMarkdown = () =>
+    readStoredMarkdown(page, workspaceName, noteName);
+
+  async function dismissLeavePrompt() {
+    const [dialogType] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5000 }).then(async (dialog) => {
+        await dialog.dismiss();
+        return dialog.type();
+      }),
+      page.evaluate(() => window.location.assign('/')),
+    ]);
+    expect(dialogType).toBe('beforeunload');
+    await expect(paragraph).toHaveText(editedParagraph);
+  }
+
+  await page.evaluate((target) => {
+    const debugWindow = window as DebugWindow;
+    const fs = debugWindow.services.core.fileSystem;
+    const writeFile = fs.writeFile;
+    fs.writeFile = function (path, file) {
+      if (path !== target) {
+        return writeFile.call(this, path, file);
+      }
+      fs.writeFile = writeFile;
+      return new Promise<void>((_, reject) => {
+        debugWindow.failPendingWrite = () => reject(new Error('Write failed'));
+      });
+    };
+  }, wsPath);
+
+  await paragraph.click();
+  await collapseEditorSelectionAfterText(page, 'Decision');
+  await page.keyboard.insertText(appendedText);
+  const failPendingWrite = await page.waitForFunction(
+    () => (window as DebugWindow).failPendingWrite,
+  );
+
+  await dismissLeavePrompt();
+
+  await failPendingWrite.evaluate((fail) => fail?.());
+  const retry = page.getByRole('button', { name: 'Retry save', exact: true });
+  await expect(retry).toBeVisible();
+  await dismissLeavePrompt();
+  expect(await storedMarkdown()).toBe(initialMarkdown);
+
+  await retry.click();
+  await expect.poll(storedMarkdown).toBe(expectedMarkdown);
+  await expect(retry).toBeHidden();
+
+  // Playwright accepts beforeunload by default, which would hide a stale guard.
+  const reloadDialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    reloadDialogs.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  expect(reloadDialogs).toEqual([]);
+  await expect(
+    editor.getByRole('heading', { name: 'Meeting notes' }),
+  ).toBeVisible();
+  await expect(paragraph).toHaveText(editedParagraph);
+  expect(await storedMarkdown()).toBe(expectedMarkdown);
+});
 
 test('retrying a failed save after UI reload uses the current service graph', async ({
   page,
