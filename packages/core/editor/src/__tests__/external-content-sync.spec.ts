@@ -1,5 +1,4 @@
 import type { EditorView } from '@bangle.io/prosemirror-plugins';
-import type { ExternalFileChangeEvent } from '@bangle.io/service-core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ExternalContentSync,
@@ -8,21 +7,10 @@ import {
 
 /**
  * Lifecycle-focused tests against a fake host: sequencing, coalescing, read
- * stability, and target selection. Content application against real
+ * stability, and abort behavior. Content application against real
  * ProseMirror views is covered by external-change-sync.spec.ts through the
  * full service wiring.
  */
-
-function makeEvent(
-  payload:
-    | {
-        type: 'file-create' | 'file-content-update' | 'file-delete';
-        wsPath: string;
-      }
-    | { type: 'refresh'; wsName?: string },
-): ExternalFileChangeEvent {
-  return { sequence: 1, ...payload };
-}
 
 /**
  * Minimal stand-in for a mounted view. The sync only ever touches these
@@ -47,7 +35,6 @@ function makeHost(overrides: Partial<ExternalContentSyncHost> = {}) {
     // A non-empty views list keeps passes running to the read stage; content
     // application is exercised in the integration spec.
     getViews: vi.fn(() => []),
-    getMountedWsPaths: vi.fn(() => []),
     hasPendingSaves: vi.fn(() => false),
     readFileAsText: vi.fn(async () => 'stable content'),
     getMarkdown: vi.fn(() => {
@@ -73,47 +60,6 @@ async function waitUntil(check: () => boolean, timeoutMs = 5_000) {
   );
 }
 
-describe('target selection', () => {
-  it('content updates target only mounted editors for that exact path', () => {
-    const getViews = vi.fn((wsPath: string) =>
-      wsPath === 'ws:open.md' ? [fakeView()] : [],
-    );
-    const host = makeHost({
-      getViews,
-      // Force syncPath to bail immediately after selection.
-      hasPendingSaves: vi.fn(() => true),
-    });
-    const sync = new ExternalContentSync(host);
-
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:closed.md' }),
-    );
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:open.md' }),
-    );
-    // Deletes never reconcile content.
-    sync.handleEvent(makeEvent({ type: 'file-delete', wsPath: 'ws:open.md' }));
-
-    expect(getViews).toHaveBeenCalledWith('ws:closed.md');
-    expect(getViews).toHaveBeenCalledWith('ws:open.md');
-    // Only the open path progressed into a sync pass (checked via the
-    // dirty-guard probe that runs first in a pass).
-    expect(host.hasPendingSaves).toHaveBeenCalledTimes(1);
-    expect(host.hasPendingSaves).toHaveBeenCalledWith('ws:open.md');
-  });
-
-  it('scoped refreshes ask only for that workspace; app-wide for all', () => {
-    const getMountedWsPaths = vi.fn(() => []);
-    const sync = new ExternalContentSync(makeHost({ getMountedWsPaths }));
-
-    sync.handleEvent(makeEvent({ type: 'refresh', wsName: 'ws-a' }));
-    expect(getMountedWsPaths).toHaveBeenLastCalledWith('ws-a');
-
-    sync.handleEvent(makeEvent({ type: 'refresh' }));
-    expect(getMountedWsPaths).toHaveBeenLastCalledWith(undefined);
-  });
-});
-
 describe('coalescing and stability', () => {
   it('events during an in-flight pass coalesce into exactly one more pass', async () => {
     let passes = 0;
@@ -132,20 +78,12 @@ describe('coalescing and stability', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
     // Three more events arrive while the first pass sleeps through its quiet
     // period — they must coalesce into a single rerun, not three.
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
+    sync.refreshPath('ws:a.md');
+    sync.refreshPath('ws:a.md');
 
     // Pass 1 reads twice; the coalesced rerun bails at its dirty check
     // without reading again.
@@ -166,9 +104,7 @@ describe('coalescing and stability', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
 
     // How many passes it takes is tuning; the contract is that the loop ends,
     // says so, and never applies content it could not confirm.
@@ -205,9 +141,7 @@ describe('coalescing and stability', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
 
     // The trailing passes settle it rather than silently dropping the work.
     await waitUntil(() => reads > 10, 10_000);
@@ -230,9 +164,7 @@ describe('coalescing and stability', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
 
     // Stable reads but a composing view: the pass keeps retrying (bounded)
     // instead of dispatching into the live composition.
@@ -261,9 +193,7 @@ describe('refusal and reconciliation reporting', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
 
     await waitUntil(
       () => vi.mocked(host.onStaleContentRefused).mock.calls.length > 0,
@@ -282,9 +212,7 @@ describe('refusal and reconciliation reporting', () => {
     });
     const sync = new ExternalContentSync(host);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
 
     await waitUntil(
       () => vi.mocked(host.onContentReconciled).mock.calls.length > 0,
@@ -326,9 +254,7 @@ describe('abort', () => {
     });
     const sync = new ExternalContentSync(host, controller.signal);
 
-    sync.handleEvent(
-      makeEvent({ type: 'file-content-update', wsPath: 'ws:a.md' }),
-    );
+    sync.refreshPath('ws:a.md');
     // Abort while the first pass sleeps through its quiet period.
     controller.abort();
 

@@ -16,6 +16,7 @@ import {
 } from '@bangle.io/prosemirror-plugins';
 import {
   displayNameForAsset,
+  type ExternalFileChangeEvent,
   type FileSystemService,
   type NavigationService,
   type NoteSnapshotService,
@@ -50,7 +51,11 @@ import {
   EditorSaveQueue,
 } from './editor-save-queue';
 import { setupExtensions } from './extensions';
-import { ExternalContentSync } from './external-content-sync';
+import {
+  ExternalContentSync,
+  MAX_RECONCILE_PASSES,
+  UNSTABLE_FILE,
+} from './external-content-sync';
 import { findHeadingIndexBySlug } from './heading-slug';
 import { createLocalImageNodeView } from './local-image-node-view';
 import { createEditor, serializeEditorDocumentForSave } from './pm-setup';
@@ -117,6 +122,9 @@ function getAssetToastLabelInput(fileNames: readonly string[]): {
   };
 }
 
+class MissingNoteError extends Error {}
+class UnstableNoteError extends Error {}
+
 type EditorEntry =
   | {
       name: string;
@@ -128,7 +136,13 @@ type EditorEntry =
       wsPath: string;
     }
   | { name: string; status: 'failed'; error: Error; wsPath: string }
-  | { name: string; status: 'pending'; wsPath: string };
+  | {
+      name: string;
+      status: 'pending';
+      wsPath: string;
+      focus: boolean;
+      readInvalidated: boolean;
+    };
 
 type ReadyEditorEntry = Extract<EditorEntry, { editorView: unknown }>;
 
@@ -208,17 +222,6 @@ export class PmEditorService
         [...this.readyEditors()]
           .filter((editor) => editor.wsPath === wsPath)
           .map((editor) => editor.editorView),
-      getMountedWsPaths: (wsName) => [
-        ...new Set(
-          [...this.readyEditors()]
-            .filter(
-              (editor) =>
-                wsName === undefined ||
-                WsPath.safeParse(editor.wsPath).data?.wsName === wsName,
-            )
-            .map((editor) => editor.wsPath),
-        ),
-      ],
       hasPendingSaves: (wsPath) => this.saveQueue.hasPendingOrFailed(wsPath),
       readFileAsText: (wsPath) =>
         this.dependencies.fileSystem.readFileAsText(wsPath, {
@@ -373,13 +376,49 @@ export class PmEditorService
             return;
           }
           this.handledExternalChangeSequence = event.sequence;
-          if (event.type === 'file-delete') {
-            this.dismissStaleExternalContentToast(event.wsPath);
-          }
-          this.externalContentSync.handleEvent(event);
+          this.handleExternalFileChange(event);
         },
       ),
     );
+  }
+
+  private handleExternalFileChange(event: ExternalFileChangeEvent): void {
+    if (event.type === 'file-delete') {
+      this.dismissStaleExternalContentToast(event.wsPath);
+      return;
+    }
+    const readyPaths = new Set<string>();
+    for (const [domNode, entry] of this.editors) {
+      const matches =
+        event.type === 'refresh'
+          ? event.wsName === undefined ||
+            WsPath.safeParse(entry.wsPath).data?.wsName === event.wsName
+          : entry.wsPath === event.wsPath;
+      if (!matches) continue;
+
+      if ('editorView' in entry) {
+        if (!entry.editorView.isDestroyed) {
+          readyPaths.add(entry.wsPath);
+        }
+      } else if (entry.status === 'pending') {
+        // Its initial read may already have captured the previous disk bytes.
+        entry.readInvalidated = true;
+      } else if (
+        entry.error instanceof MissingNoteError ||
+        entry.error instanceof UnstableNoteError
+      ) {
+        // A missing or continuously changing file may now be available.
+        void this.loadEditor({
+          domNode,
+          name: entry.name,
+          wsPath: entry.wsPath,
+          focus: false,
+        });
+      }
+    }
+    for (const wsPath of readyPaths) {
+      this.externalContentSync.refreshPath(wsPath);
+    }
   }
 
   private handleFileRename(
@@ -401,7 +440,20 @@ export class PmEditorService
       if (editor.wsPath !== oldWsPath) {
         continue;
       }
-      this.editors.set(domNode, { ...editor, wsPath: newWsPath });
+      if ('status' in editor && !WsPath.isMarkdownWsPath(newWsPath)) {
+        this.unmountEditor(domNode);
+        continue;
+      }
+      if ('status' in editor && editor.status === 'pending') {
+        void this.loadEditor({
+          domNode,
+          focus: editor.focus,
+          name: editor.name,
+          wsPath: newWsPath,
+        });
+      } else {
+        this.editors.set(domNode, { ...editor, wsPath: newWsPath });
+      }
     }
   }
 
@@ -423,9 +475,6 @@ export class PmEditorService
     const wsPathObj = WsPath.fromString(wsPath);
     wsPathObj.assertMarkdown();
 
-    // Mark this editor as pending
-    this.editors.set(domNode, { name, status: 'pending', wsPath });
-
     void this.loadEditor({ domNode, focus, name, wsPath });
 
     return () => this.unmountEditor(domNode);
@@ -442,20 +491,63 @@ export class PmEditorService
     name: string;
     wsPath: string;
   }): Promise<void> {
+    const previous = this.editors.get(domNode);
+    const failed =
+      previous && 'status' in previous && previous.status === 'failed'
+        ? previous
+        : undefined;
+    const pending: EditorEntry = {
+      status: 'pending',
+      name,
+      wsPath,
+      focus,
+      readInvalidated: false,
+    };
+    this.editors.set(domNode, pending);
     try {
-      // A remount can outlive a failed write, including when the original
-      // folder is gone. The queued Markdown is the user's latest document.
-      const content =
-        this.saveQueue.getUnsavedMarkdown(wsPath) ??
-        (await this.dependencies.fileSystem.readFileAsText(wsPath));
-      const editorEntry = this.editors.get(domNode);
-      if (!editorEntry || 'editorView' in editorEntry) {
-        // Editor was unmounted or already initialized, don't create new editorView
-        return;
+      let content: string | undefined | typeof UNSTABLE_FILE = UNSTABLE_FILE;
+      // Pass zero reads a newly opened file. Reopening a failed note starts
+      // with confirmation, since the file may still be in the middle of a write.
+      for (let pass = failed ? 1 : 0; ; pass++) {
+        if (this.editors.get(domNode) !== pending) return;
+
+        // A remount can outlive a failed write, or another view can queue an
+        // edit during a read. The queued document wins, even when it is empty.
+        const draft = this.saveQueue.getUnsavedMarkdown(wsPath);
+        if (draft !== undefined) {
+          content = draft;
+          break;
+        }
+        if (!pending.readInvalidated && content !== UNSTABLE_FILE) break;
+        if (pass > MAX_RECONCILE_PASSES) {
+          throw new UnstableNoteError(
+            `File kept changing while opening: ${wsPath}`,
+          );
+        }
+        pending.readInvalidated = false;
+        try {
+          content =
+            pass === 0
+              ? await this.dependencies.fileSystem.readFileAsText(wsPath, {
+                  signal: this.abortSignal,
+                })
+              : await this.externalContentSync.readStableFile(wsPath);
+        } catch (error) {
+          if (this.saveQueue.getUnsavedMarkdown(wsPath) === undefined)
+            throw error;
+        }
+      }
+      if (content === undefined) {
+        if (failed?.error instanceof MissingNoteError) {
+          // Revalidation confirmed the same absence the user already saw.
+          this.editors.set(domNode, failed);
+          return;
+        }
+        throw new MissingNoteError(`File no longer exists: ${wsPath}`);
       }
 
       const editorView = createEditor({
-        defaultContent: content ?? '',
+        defaultContent: content,
         store: this.store as Store,
         domNode,
         onDocChange: (doc) => {
@@ -487,14 +579,14 @@ export class PmEditorService
         name,
         editorView,
         loadedDoc: editorView.state.doc,
-        loadedMarkdown: content ?? '',
+        loadedMarkdown: content,
         removeFocusListener: () => {
           editorView.dom.removeEventListener('focusin', handleFocusIn);
         },
         wsPath,
       });
       this.checkRoundTripFidelity({
-        content: content ?? '',
+        content,
         editorView,
         wsPath,
       });
@@ -516,10 +608,7 @@ export class PmEditorService
         this.restoreCursor(editorView, wsPath);
       }
     } catch (cause) {
-      const editorEntry = this.editors.get(domNode);
-      if (!editorEntry || 'editorView' in editorEntry) {
-        return;
-      }
+      if (this.editors.get(domNode) !== pending) return;
 
       const error = cause instanceof Error ? cause : new Error(String(cause));
       if (this.pendingHeading?.wsPath === wsPath) {
