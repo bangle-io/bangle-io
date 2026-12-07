@@ -32,31 +32,17 @@
   documented paths and commands instead.
 - Never hide a failing check. Distinguish failures introduced by the change
   from existing failures and report the exact command and error.
-
-## Pull request verification
-
-Every PR body must include a `## Verification` section, including drafts,
-documentation changes, and PRs created from the CLI. Describe the scenario you
-actually ran and the result you observed. For a bug fix, run the same scenario
-on the base and the PR branch when possible and label both results. Identify
-any part of the claim you could not verify.
-
-- For UI changes, embed labeled before-and-after screenshots of the same
-  scenario. Add a short recording when typing, focus, motion, or timing is
-  needed to see the change. Attach review media to the PR and keep it out of
-  the source tree. Use sample notes and workspaces for public captures.
-- For editor and persistence changes that affect saved content, show the edit,
-  the stored Markdown, and what reopened after reload. For a data-loss fix,
-  compare the active file's exact contents with the expected contents.
-- For nonvisual changes, include the input and relevant output of a focused
-  check. For performance claims, give comparable measurements on the same
-  workload. For documentation, name the path, link, command, or workflow you
-  checked and what you found.
-
-Read back the published PR body and open its evidence links before requesting
-review. When later commits change the demonstrated behavior, rerun the
-scenario and refresh the evidence. CI reports and preview links can supplement
-the observed result. Keep running the required tests and release checks above.
+- Include `## Verification` in every PR body. State what you tried, what you
+  observed, and any gap. For fixes, compare the same scenario on base and head
+  when possible.
+  - For UI changes, attach labeled before/after screenshots using sample data. Add
+    a short recording when the interaction or timing matters.
+  - For changes to saved content, show the stored Markdown and what reopened after reload.
+    For data-loss fixes, verify the active file’s exact contents.
+  - Show focused output for nonvisual changes, comparable measurements for
+    performance claims, or the path or command checked for docs.
+- Read back the published evidence, open its links, and refresh it when the
+  demonstrated behavior changes.
 
 ## Project Snapshot
 
